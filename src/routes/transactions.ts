@@ -30,7 +30,7 @@ const date = z.iso
   .refine((value) => value >= "1900-01-01", "Must be 1900-01-01 or later");
 
 // strictObject refuses unknown fields, so the client cannot send "source" or "userId".
-const createSchema = z.strictObject({
+export const createSchema = z.strictObject({
   merchant: text(200).min(1, "Is required"),
   description: text(1000)
     .transform((value) => value || null) // save an empty description as null

@@ -1,0 +1,217 @@
+import { setTimeout as sleep } from "node:timers/promises";
+import type { gmail_v1 } from "@googleapis/gmail";
+import { db } from "../../config/db.js";
+import { gmailConfig, RECEIPT_QUERY } from "../../config/gmail.js";
+import { Prisma, type GmailConnection, type GmailSync } from "../../generated/prisma/client.js";
+import { AppError } from "../../middleware/errorHandler.js";
+import { decodeMessage } from "./decodeMessage.js";
+import { findDuplicate } from "./duplicates.js";
+import { ruleExtractor } from "./extractReceipt.js";
+import { createGmailApi, getMessage, GmailError, listMessageIds, type GmailApi } from "./gmailClient.js";
+import type { ReceiptExtractor } from "./receiptTypes.js";
+import { decryptToken } from "./tokenCrypto.js";
+import { hideCardNumbers, validateReceipt } from "./validateReceipt.js";
+
+const ONE_DAY_MS = 86_400_000;
+const MAX_FAILURES_IN_A_ROW = 3; // then Google is probably down, so stop
+
+// To use another extractor, change this line.
+const extractor: ReceiptExtractor = ruleExtractor;
+
+export async function startSync(userId: string) {
+  const { sync, connection } = await db.$transaction(async (tx) => {
+    // Lock the connection, so two requests at the same moment cannot both start a sync.
+    await tx.$queryRaw`SELECT id FROM "GmailConnection" WHERE "userId" = ${userId} FOR UPDATE`;
+    const connection = await tx.gmailConnection.findUnique({ where: { userId } });
+    if (!connection) throw new AppError(409, "Connect Gmail first");
+    if (connection.status === "NEEDS_RECONNECT") {
+      throw new AppError(409, "Gmail access has expired. Connect Gmail again");
+    }
+    if (await tx.gmailSync.findFirst({ where: { userId, status: "RUNNING" } })) {
+      throw new AppError(409, "A sync is already running");
+    }
+    return { sync: await tx.gmailSync.create({ data: { userId } }), connection };
+  });
+
+  void runSync(sync, connection); // not awaited: it continues after the response
+  return toSyncResponse(sync);
+}
+
+export async function getLatestSync(userId: string) {
+  const sync = await db.gmailSync.findFirst({ where: { userId }, orderBy: { startedAt: "desc" } });
+  return sync && toSyncResponse(sync);
+}
+
+// Called when the server starts. Nothing can be running yet, so these were interrupted.
+export async function failInterruptedSyncs() {
+  await db.gmailSync.updateMany({
+    where: { status: "RUNNING" },
+    data: { status: "FAILED", errorCode: "SERVER_RESTARTED", finishedAt: new Date() },
+  });
+}
+
+class SyncStopped extends Error {
+  constructor(public code: string) {
+    super(code);
+  }
+}
+
+// Never throws, because nobody waits for it.
+async function runSync(sync: GmailSync, connection: GmailConnection) {
+  let result: Prisma.GmailSyncUpdateInput;
+  try {
+    const { errorCode, isComplete } = await importMessages(sync, connection);
+    // Move the start point only when everything was read, so no email is missed.
+    if (isComplete) {
+      await db.gmailConnection.updateMany({
+        where: { id: connection.id, connectedAt: connection.connectedAt },
+        data: { lastSyncedAt: sync.startedAt },
+      });
+    }
+    result = { status: "COMPLETED", errorCode };
+  } catch (error) {
+    const code = error instanceof GmailError || error instanceof SyncStopped ? error.code : "UNEXPECTED";
+    console.error("Gmail sync failed:", sync.id, code, error instanceof Error ? error.name : "");
+    result = { status: "FAILED", errorCode: code };
+    if (code === "NEEDS_RECONNECT") await markNeedsReconnect(connection).catch(() => {});
+  }
+
+  try {
+    await db.gmailSync.updateMany({ where: { id: sync.id }, data: { ...result, finishedAt: new Date() } });
+  } catch {
+    console.error("Could not save the end of Gmail sync:", sync.id);
+  }
+}
+
+async function markNeedsReconnect(connection: GmailConnection) {
+  await db.gmailConnection.updateMany({
+    where: { id: connection.id, connectedAt: connection.connectedAt },
+    data: { status: "NEEDS_RECONNECT" },
+  });
+}
+
+async function importMessages(sync: GmailSync, connection: GmailConnection) {
+  const { userId, email: gmailAddress } = connection;
+  const gmail = createGmailApi(decryptToken(connection.encryptedRefreshToken, userId));
+
+  // Use seconds instead of a date, because Gmail reads dates in Pacific time.
+  const startPoint = connection.lastSyncedAt
+    ? connection.lastSyncedAt.getTime() - ONE_DAY_MS
+    : sync.startedAt.getTime() - gmailConfig.firstSyncDays * ONE_DAY_MS;
+  const query = `${RECEIPT_QUERY} after:${Math.floor(startPoint / 1000)}`;
+
+  let remaining = gmailConfig.maxMessagesPerSync;
+  let failuresInARow = 0;
+  let hasUnreadMessages = false;
+  let pageToken: string | undefined;
+
+  do {
+    const page = await listMessageIds(gmail, query, pageToken);
+    const newIds = await removeSavedIds(userId, gmailAddress, page.ids);
+    const ids = newIds.slice(0, remaining);
+    remaining -= ids.length;
+    await count(sync, "foundCount", ids.length);
+
+    for (const id of ids) {
+      await stopIfDisconnected(connection);
+      const [result] = await Promise.all([
+        importMessage(gmail, userId, gmailAddress, id),
+        sleep(gmailConfig.messageDelayMs), // stay below Google's limit
+      ]);
+      if (result === "TEMPORARY_FAILURE") {
+        hasUnreadMessages = true;
+        if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) throw new SyncStopped("GOOGLE_UNAVAILABLE");
+        await count(sync, "failedCount");
+      } else {
+        failuresInARow = 0;
+        await count(sync, result);
+      }
+    }
+
+    pageToken = page.nextPageToken;
+    // More emails are waiting. The next sync skips the saved ones and continues.
+    if (newIds.length > ids.length || (remaining === 0 && pageToken)) {
+      return { errorCode: "LIMIT_REACHED", isComplete: false };
+    }
+  } while (pageToken);
+
+  return { errorCode: hasUnreadMessages ? "SOME_MESSAGES_NOT_READ" : null, isComplete: !hasUnreadMessages };
+}
+
+type Counter = "foundCount" | "importedCount" | "skippedCount" | "failedCount";
+
+async function count(sync: GmailSync, counter: Counter, amount = 1) {
+  if (amount > 0) {
+    await db.gmailSync.update({ where: { id: sync.id }, data: { [counter]: { increment: amount } } });
+  }
+}
+
+async function removeSavedIds(userId: string, gmailAddress: string, ids: string[]) {
+  const saved = await db.importedReceipt.findMany({
+    where: { userId, gmailAddress, gmailMessageId: { in: ids } },
+    select: { gmailMessageId: true },
+  });
+  const savedIds = new Set(saved.map((receipt) => receipt.gmailMessageId));
+  return [...new Set(ids)].filter((id) => !savedIds.has(id));
+}
+
+async function stopIfDisconnected(connection: GmailConnection) {
+  const isConnected = await db.gmailConnection.count({
+    where: { id: connection.id, connectedAt: connection.connectedAt },
+  });
+  if (!isConnected) throw new SyncStopped("DISCONNECTED");
+}
+
+async function importMessage(
+  gmail: GmailApi,
+  userId: string,
+  gmailAddress: string,
+  id: string,
+): Promise<Exclude<Counter, "foundCount"> | "TEMPORARY_FAILURE"> {
+  let message: gmail_v1.Schema$Message;
+  try {
+    message = await getMessage(gmail, id);
+  } catch (error) {
+    if (!(error instanceof GmailError) || error.code === "NEEDS_RECONNECT") throw error;
+    // The email was deleted since the search, so there is nothing to read again later.
+    return error.code === "NOT_FOUND" ? "failedCount" : "TEMPORARY_FAILURE";
+  }
+
+  const key = { userId, gmailAddress, gmailMessageId: id };
+  try {
+    const email = decodeMessage(message);
+    const { items, date, amount, ...draft } = validateReceipt(await extractor.extract(email), email);
+    const receipt = {
+      ...key,
+      ...draft,
+      sender: hideCardNumbers(email.senderAddress).slice(0, 300),
+      subject: hideCardNumbers(email.subject).slice(0, 500),
+      receivedAt: email.receivedAt,
+      amount: amount === null ? null : new Prisma.Decimal(amount),
+      date: new Date(date),
+      items: items ?? Prisma.DbNull,
+      status: draft.skipReason ? ("SKIPPED" as const) : ("PENDING_REVIEW" as const),
+    };
+    const duplicate = draft.skipReason
+      ? { duplicateReceiptId: null, duplicateTransactionId: null }
+      : await findDuplicate(db, { ...receipt, amountIdr: null });
+    if (duplicate.duplicateReceiptId || duplicate.duplicateTransactionId) {
+      receipt.flags.push("POSSIBLE_DUPLICATE");
+    }
+    await db.importedReceipt.create({ data: { ...receipt, ...duplicate } });
+    return draft.skipReason ? "skippedCount" : "importedCount";
+  } catch (error) {
+    // One bad email must not stop the sync. Log only IDs, never the content.
+    console.error("Could not read Gmail message:", id, error instanceof Error ? error.name : "");
+    const receivedAt = new Date(Number(message.internalDate) || Date.now());
+    await db.importedReceipt.create({
+      data: { ...key, sender: "", subject: "", receivedAt, status: "FAILED" },
+    });
+    return "failedCount";
+  }
+}
+
+function toSyncResponse(sync: GmailSync) {
+  const { userId, ...rest } = sync;
+  return rest;
+}

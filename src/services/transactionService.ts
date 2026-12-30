@@ -27,8 +27,7 @@ export async function listTransactions(userId: string, filters: TransactionFilte
     where.date = { gte: from ? new Date(from) : undefined, lte: to ? new Date(to) : undefined };
   }
   if (search) {
-    // In SQL searches % and _ mean "anything", so escape them to search for the real characters.
-    const contains = search.replace(/[\\%_]/g, "\\$&");
+    const contains = escapeLike(search);
     where.OR = [
       { merchant: { contains, mode: "insensitive" } },
       { description: { contains, mode: "insensitive" } },
@@ -54,8 +53,9 @@ export async function createTransaction(
   userId: string,
   input: TransactionInput,
   source: Source = "MANUAL",
+  client: Prisma.TransactionClient = db, // pass one to join a database transaction
 ) {
-  const transaction = await db.transaction.create({
+  const transaction = await client.transaction.create({
     data: { ...input, date: new Date(input.date), userId, source },
   });
   return toTransactionResponse(transaction);
@@ -78,6 +78,11 @@ export async function updateTransaction(
 export async function deleteTransaction(userId: string, id: string) {
   const { count } = await db.transaction.deleteMany({ where: { id, userId } });
   if (count === 0) throw new AppError(404, "Transaction not found");
+}
+
+// In SQL searches % and _ mean "anything", so escape them to search for the real characters.
+export function escapeLike(value: string) {
+  return value.replace(/[\\%_]/g, "\\$&");
 }
 
 export function toTransactionResponse(transaction: Transaction) {

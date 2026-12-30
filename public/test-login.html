@@ -21,11 +21,28 @@
     <label for="token">Your JWT</label>
     <textarea id="token" readonly></textarea>
     <button id="copy" type="button" disabled>Copy JWT</button>
+    <button id="gmail" type="button" disabled>Connect Gmail</button>
 
     <script>
       const status = document.getElementById("status");
       const token = document.getElementById("token");
       const copy = document.getElementById("copy");
+      const gmail = document.getElementById("gmail");
+
+      function showToken(value) {
+        token.value = value;
+        copy.disabled = false;
+        gmail.disabled = false;
+        // Keep it while this tab is open, because connecting Gmail leaves the page.
+        sessionStorage.setItem("jwt", value);
+      }
+
+      const savedToken = sessionStorage.getItem("jwt");
+      if (savedToken) showToken(savedToken);
+
+      // The backend adds ?gmail=connected (or an error code) after the Google page.
+      const gmailResult = new URLSearchParams(location.search).get("gmail");
+      if (gmailResult) status.textContent = "Gmail result: " + gmailResult;
 
       // Google calls this function after a successful sign-in.
       async function onGoogleSignIn(googleResponse) {
@@ -38,8 +55,7 @@
           });
           const body = await response.json();
           if (!response.ok) throw new Error(body.error.message);
-          token.value = body.data.token;
-          copy.disabled = false;
+          showToken(body.data.token);
           status.textContent = "Signed in as " + body.data.user.name;
         } catch (error) {
           status.textContent = "Sign-in failed: " + error.message;
@@ -49,6 +65,20 @@
       copy.addEventListener("click", async () => {
         await navigator.clipboard.writeText(token.value);
         status.textContent = "JWT copied.";
+      });
+
+      gmail.addEventListener("click", async () => {
+        try {
+          const response = await fetch("/api/gmail/connect", {
+            headers: { Authorization: "Bearer " + token.value },
+            credentials: "include", // needed for the cookie when the frontend has another address
+          });
+          const body = await response.json();
+          if (!response.ok) throw new Error(body.error.message);
+          location.href = body.data.url;
+        } catch (error) {
+          status.textContent = "Could not start: " + error.message;
+        }
       });
     </script>
   </body>

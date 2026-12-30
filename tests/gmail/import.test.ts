@@ -1,0 +1,338 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { db } from "../../src/config/db.js";
+import { gmailConfig } from "../../src/config/gmail.js";
+import { failInterruptedSyncs } from "../../src/services/gmail/syncService.js";
+import { encryptToken } from "../../src/services/gmail/tokenCrypto.js";
+import { api, createUser } from "../helpers.js";
+import { apiError, email, reply, startFakeGoogle, type FakeGoogle } from "./fakeGoogle.js";
+
+let google: FakeGoogle;
+const log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+beforeAll(async () => {
+  google = await startFakeGoogle();
+});
+beforeEach(() => {
+  Object.assign(google, { messages: [], pageSize: 100, requests: [], intercept: async () => undefined });
+  gmailConfig.maxMessagesPerSync = 200;
+});
+afterAll(() => google.close());
+
+async function connectedUser() {
+  const { user, auth } = await createUser();
+  await db.gmailConnection.create({
+    data: { userId: user.id, email: "budi@gmail.com", encryptedRefreshToken: encryptToken("r", user.id) },
+  });
+  return { user, auth };
+}
+type Auth = Awaited<ReturnType<typeof createUser>>["auth"];
+
+async function sync(auth: Auth) {
+  const started = await api.post("/api/gmail/sync").set(auth);
+  expect(started.status).toBe(202);
+  await vi.waitFor(
+    async () => {
+      const { body } = await api.get("/api/gmail/sync-status").set(auth);
+      expect(body.data.id).toBe(started.body.data.id);
+      expect(body.data.status).not.toBe("RUNNING");
+    },
+    { timeout: 8000, interval: 20 },
+  );
+  return (await api.get("/api/gmail/sync-status").set(auth)).body.data;
+}
+const list = async (auth: Auth, query = "") =>
+  (await api.get(`/api/gmail/receipts${query}`).set(auth)).body.data;
+const lastSyncedAt = async (auth: Auth) => (await api.get("/api/gmail/status").set(auth)).body.data.lastSyncedAt;
+
+const coffee = (id: string = randomUUID()) =>
+  email({
+    id,
+    subject: "Your Starbucks Receipt",
+    text: `Merchant: Starbucks\nDate: December 30, 2026\nItem: Iced Americano\nTotal: IDR 35,000`,
+  });
+const receipt = (id: string, subject: string, text: string) => email({ id, subject, text });
+
+describe("sync", () => {
+  it("imports receipts, hides non-purchases and adds nothing the second time", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [
+      coffee("m1"),
+      receipt("m2", "Refund receipt from Amazon", "Total: USD 5.00"),
+      { id: "m3", internalDate: "1798600000000" }, // broken: has no content
+      receipt("m4", "Receipt from Udemy", "Date: 2026-12-01\nTotal: USD 10.00"),
+    ];
+    google.pageSize = 2;
+
+    const first = await sync(auth);
+    expect(first).toMatchObject({
+      status: "COMPLETED", errorCode: null,
+      foundCount: 4, importedCount: 2, skippedCount: 1, failedCount: 1,
+    });
+    expect(first.finishedAt).not.toBeNull();
+    expect(await lastSyncedAt(auth)).toBe(first.startedAt);
+
+    expect((await list(auth, "?status=PENDING_REVIEW")).total).toBe(2);
+    expect((await list(auth)).total).toBe(3); // no SKIPPED
+    expect((await list(auth, "?status=SKIPPED")).items[0].skipReason).toBe("REFUND");
+    const [saved] = (await list(auth, "?status=PENDING_REVIEW")).items.filter(
+      (item: { gmailMessageId: string }) => item.gmailMessageId === "m1",
+    );
+    expect(saved).toMatchObject({
+      merchant: "Starbucks", description: "Iced Americano", amount: 35000, currency: "IDR",
+      date: "2026-12-30", category: "FOOD_BEVERAGE", flags: [], status: "PENDING_REVIEW",
+    });
+    expect(saved).not.toHaveProperty("userId");
+
+    google.requests = [];
+    expect(await sync(auth)).toMatchObject({ status: "COMPLETED", foundCount: 0, importedCount: 0 });
+    expect(google.calls("/gmail/v1/users/me/messages/")).toHaveLength(0);
+    expect((await list(auth)).total).toBe(3);
+  });
+
+  it("searches the last 90 days first, then from the last sync minus one day", async () => {
+    const { auth } = await connectedUser();
+    const afterValues = () =>
+      google.calls("/gmail/v1/users/me/messages").map(({ query }) => Number(/after:(\d+)/.exec(query.get("q")!)![1]));
+    const seconds = (date: string) => Math.floor(new Date(date).getTime() / 1000);
+    const first = await sync(auth);
+    await sync(auth);
+    expect(afterValues()).toEqual([seconds(first.startedAt) - 90 * 86400, seconds(first.startedAt) - 86400]);
+  });
+
+  it("reads the limit, then continues with the rest in the next sync", async () => {
+    const { auth } = await connectedUser();
+    google.messages = Array.from({ length: 5 }, (_, i) => receipt(`x${i}`, `Receipt from Shop ${i}`, `Total: Rp ${i + 1}.000`));
+    google.pageSize = 2;
+    gmailConfig.maxMessagesPerSync = 3;
+
+    expect(await sync(auth)).toMatchObject({ importedCount: 3, errorCode: "LIMIT_REACHED" });
+    expect(await lastSyncedAt(auth)).toBeNull();
+    expect(await sync(auth)).toMatchObject({ importedCount: 2, errorCode: null });
+    expect(await lastSyncedAt(auth)).not.toBeNull();
+    expect((await list(auth)).total).toBe(5);
+  });
+
+  it("does not miss an email after a temporary error", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [coffee("ok1"), receipt("bad", "Receipt from A", "Total: Rp 1.000")];
+    google.intercept = async (path) => (path.endsWith("/bad") ? reply(503) : undefined);
+    expect(await sync(auth)).toMatchObject({ importedCount: 1, failedCount: 1, errorCode: "SOME_MESSAGES_NOT_READ" });
+    expect(await lastSyncedAt(auth)).toBeNull();
+
+    google.intercept = async () => undefined;
+    expect(await sync(auth)).toMatchObject({ foundCount: 1, importedCount: 1, errorCode: null });
+  });
+
+  it("asks the user to reconnect after invalid_grant", async () => {
+    const { auth } = await connectedUser();
+    google.intercept = async (path) => (path === "/token" ? reply(400, { error: "invalid_grant" }) : undefined);
+    expect(await sync(auth)).toMatchObject({ status: "FAILED", errorCode: "NEEDS_RECONNECT" });
+    expect((await api.get("/api/gmail/status").set(auth)).body.data.status).toBe("NEEDS_RECONNECT");
+    expect((await api.post("/api/gmail/sync").set(auth)).status).toBe(409);
+  });
+
+  it("allows one running sync, stops on disconnect, and recovers after a restart", async () => {
+    const { user, auth } = await connectedUser();
+    expect((await api.post("/api/gmail/sync").set((await createUser()).auth)).status).toBe(409); // not connected
+    google.messages = [coffee("s1"), coffee("s2")];
+    let release = () => {};
+    const waiting = new Promise<void>((resolve) => (release = resolve));
+    google.intercept = async (path) => {
+      if (path.endsWith("/s1")) await waiting;
+      return undefined;
+    };
+
+    const both = await Promise.all([
+      api.post("/api/gmail/sync").set(auth),
+      api.post("/api/gmail/sync").set(auth),
+    ]);
+    expect(both.map((res) => res.status).sort()).toEqual([202, 409]);
+
+    await vi.waitFor(() => expect(google.calls("/gmail/v1/users/me/messages/s1")).toHaveLength(1));
+    await api.delete("/api/gmail/disconnect").set(auth).expect(204);
+    release();
+    await vi.waitFor(async () =>
+      expect((await api.get("/api/gmail/sync-status").set(auth)).body.data).toMatchObject({
+        status: "FAILED", errorCode: "DISCONNECTED",
+      }),
+    );
+    expect((await list(auth)).total).toBe(1); // receipts are kept
+
+    const stuck = await db.gmailSync.create({ data: { userId: user.id } });
+    await failInterruptedSyncs();
+    expect(await db.gmailSync.findUnique({ where: { id: stuck.id } })).toMatchObject({
+      status: "FAILED", errorCode: "SERVER_RESTARTED",
+    });
+  });
+
+  it("never logs email content", async () => {
+    const { auth } = await connectedUser();
+    log.mockClear();
+    google.messages = [{ ...coffee("private"), internalDate: "not a date" }];
+    expect(await sync(auth)).toMatchObject({ failedCount: 1 });
+    expect(log).toHaveBeenCalled();
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/Starbucks|Americano|budi/i);
+  });
+});
+
+describe("review", () => {
+  async function importOne(message = coffee()) {
+    const { user, auth } = await connectedUser();
+    google.messages = [message];
+    await sync(auth);
+    const [item] = (await list(auth)).items;
+    return { user, auth, item, path: `/api/gmail/receipts/${item.id}` };
+  }
+  const summary = async (auth: Auth) => (await api.get("/api/summary").set(auth)).body.data;
+  const transactions = async (auth: Auth) => (await api.get("/api/transactions").set(auth)).body.data;
+
+  it("changes analytics only after confirming, and confirms only once", async () => {
+    const { auth, path } = await importOne();
+    const before = await summary(auth);
+    expect(before.recent).toEqual([]);
+    expect(await transactions(auth)).toEqual([]);
+
+    const both = await Promise.all([api.post(`${path}/confirm`).set(auth), api.post(`${path}/confirm`).set(auth)]);
+    expect(both.map((res) => res.status).sort()).toEqual([201, 409]);
+    const { receipt: confirmed, transaction } = both.find((res) => res.status === 201)!.body.data;
+    expect(confirmed).toMatchObject({ status: "CONFIRMED", transactionId: transaction.id });
+    expect(await transactions(auth)).toEqual([transaction]);
+    expect(transaction).toMatchObject({ merchant: "Starbucks", amount: 35000, date: "2026-12-30", source: "EMAIL" });
+    expect((await summary(auth)).recent).toHaveLength(1);
+
+    expect((await api.post(`${path}/confirm`).set(auth)).status).toBe(409);
+    expect((await api.post(`${path}/reject`).set(auth)).status).toBe(409);
+    expect((await api.patch(path).set(auth).send({ amount: 1 })).status).toBe(409);
+
+    // Deleting the transaction keeps the receipt, and it is not imported again.
+    await api.delete(`/api/transactions/${transaction.id}`).set(auth).expect(204);
+    expect((await api.get(path).set(auth)).body.data).toMatchObject({ status: "CONFIRMED", transactionId: null });
+    expect(await sync(auth)).toMatchObject({ foundCount: 0 });
+  });
+
+  it("needs missing fields before confirming, and solves flags", async () => {
+    const { auth, path, item } = await importOne(receipt("t1", "Invoice from Toko Maju", "Tanggal: 28 Desember 2026"));
+    expect(item.flags).toEqual(["MISSING_AMOUNT", "MISSING_CURRENCY", "UNCERTAIN_CATEGORY"]);
+    const refused = await api.post(`${path}/confirm`).set(auth);
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details.map((d: { field: string }) => d.field)).toEqual(["amount", "currency"]);
+    expect(await transactions(auth)).toEqual([]);
+
+    const patched = await api.patch(path).set(auth).send({ amount: 50000, currency: "idr", category: "SHOPPING" });
+    expect(patched.body.data).toMatchObject({ amount: 50000, currency: "IDR", flags: [] });
+    expect((await api.post(`${path}/confirm`).set(auth)).status).toBe(201);
+  });
+
+  it("needs the rupiah amount for foreign currency and keeps the original", async () => {
+    const { auth, path } = await importOne(receipt("u1", "Receipt from Udemy", "Date: 2026-12-01\nTotal: USD 35.50"));
+    const refused = await api.post(`${path}/confirm`).set(auth);
+    expect(refused.status).toBe(400);
+    expect(refused.body.error.details[0].field).toBe("amountIdr");
+
+    await api.patch(path).set(auth).send({ amountIdr: 575000 }).expect(200);
+    const { body } = await api.post(`${path}/confirm`).set(auth).expect(201);
+    expect(body.data.transaction.amount).toBe(575000);
+    expect(body.data.receipt).toMatchObject({ amount: 35.5, currency: "USD", amountIdr: 575000 });
+  });
+
+  it("refuses rupiah amounts that a transaction cannot hold", async () => {
+    const { auth, path } = await importOne();
+    for (const amount of [10.5, 3_000_000_000]) {
+      await api.patch(path).set(auth).send({ amount }).expect(200);
+      expect((await api.post(`${path}/confirm`).set(auth)).status).toBe(400);
+    }
+  });
+
+  it("rejected receipts are not imported again", async () => {
+    const { auth, path } = await importOne();
+    expect((await api.post(`${path}/reject`).set(auth)).body.data.status).toBe("REJECTED");
+    expect((await api.post(`${path}/confirm`).set(auth)).status).toBe(409);
+    expect(await sync(auth)).toMatchObject({ foundCount: 0 });
+    expect(await transactions(auth)).toEqual([]);
+  });
+
+  it("users cannot see or change each other's receipts", async () => {
+    const { path, auth } = await importOne();
+    const other = (await connectedUser()).auth;
+    expect((await list(other)).total).toBe(0);
+    expect((await api.get("/api/gmail/sync-status").set(other)).body.data).toBeNull();
+    expect((await api.get(path).set(other)).status).toBe(404);
+    expect((await api.patch(path).set(other).send({ amount: 1 })).status).toBe(404);
+    expect((await api.post(`${path}/confirm`).set(other)).status).toBe(404);
+    expect((await api.post(`${path}/reject`).set(other)).status).toBe(404);
+    expect((await api.get(path).set(auth)).body.data.status).toBe("PENDING_REVIEW");
+  });
+
+  it("refuses bad input", async () => {
+    const { auth, path } = await importOne();
+    const bad = [
+      {}, { amount: 0 }, { amount: "5" }, { amount: null }, { currency: "XX" }, { date: "30-12-2026" },
+      { category: "Food" }, { amountIdr: 1.5 }, { status: "CONFIRMED" }, { merchant: "" }, { transactionId: "x" },
+    ];
+    for (const body of bad) expect((await api.patch(path).set(auth).send(body)).status).toBe(400);
+    for (const query of ["page=0", "pageSize=101", "status=OLD", "x=1"]) {
+      expect((await api.get(`/api/gmail/receipts?${query}`).set(auth)).status).toBe(400);
+    }
+    expect((await api.get("/api/gmail/receipts/abc").set(auth)).status).toBe(404);
+  });
+
+  it("shows receipts in pages", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [1, 2, 3].map((n) => receipt(`p${n}`, `Receipt from Shop ${n}`, `Total: Rp ${n}.000`));
+    await sync(auth);
+    const page = await list(auth, "?page=2&pageSize=2");
+    expect(page).toMatchObject({ page: 2, pageSize: 2, total: 3 });
+    expect(page.items).toHaveLength(1);
+  });
+});
+
+describe("possible duplicates", () => {
+  it("finds the same reference, and the same amount one day apart", async () => {
+    const { auth } = await connectedUser();
+    const make = (id: string, ref: string, date: string, total: string) =>
+      receipt(id, "Receipt from Kopi Kita", `Order ID: ${ref}\nDate: ${date}\nTotal: ${total}`);
+    google.messages = [
+      make("d1", "REF-1111", "2026-12-10", "Rp 20.000"),
+      make("d2", "REF-1111", "2026-11-01", "Rp 99.000"), // same reference
+      make("d3", "REF-3333", "2026-12-11", "Rp 20.000"), // same amount, 1 day later
+      make("d4", "REF-4444", "2026-12-13", "Rp 20.000"), // too far away
+      make("d5", "REF-5555", "2026-12-10", "USD 20000"), // other currency
+    ];
+    await sync(auth);
+    const items: { gmailMessageId: string; id: string; flags: string[]; duplicateReceiptId: string | null }[] =
+      (await list(auth)).items;
+    const get = (id: string) => items.find((item) => item.gmailMessageId === id)!;
+    expect(get("d1").flags).toEqual([]);
+    expect(get("d2")).toMatchObject({ flags: ["POSSIBLE_DUPLICATE"], duplicateReceiptId: get("d1").id });
+    expect(get("d3")).toMatchObject({ flags: ["POSSIBLE_DUPLICATE"], duplicateReceiptId: get("d1").id });
+    expect(get("d4").flags).toEqual([]);
+    expect(get("d5").flags).toEqual([]);
+  });
+
+  it("compares with manual transactions, but the user can still confirm", async () => {
+    const { auth } = await connectedUser();
+    const manual = await api.post("/api/transactions").set(auth)
+      .send({ merchant: "STARBUCKS", amount: 35000, date: "2026-12-29", category: "FOOD_BEVERAGE" });
+    google.messages = [coffee()];
+    await sync(auth);
+    const [item] = (await list(auth)).items;
+    expect(item).toMatchObject({ flags: ["POSSIBLE_DUPLICATE"], duplicateTransactionId: manual.body.data.id });
+    await api.post(`/api/gmail/receipts/${item.id}/confirm`).set(auth).expect(201);
+  });
+
+  it("does not compare with another user's data", async () => {
+    google.messages = [coffee("shared")];
+    const a = await connectedUser();
+    const b = await connectedUser();
+    await sync(a.auth);
+    await sync(b.auth);
+    expect((await list(b.auth)).items[0].flags).toEqual([]);
+  });
+});
+
+it("a failing Gmail search ends the sync safely", async () => {
+  const { auth } = await connectedUser();
+  google.intercept = async (path) => (path.endsWith("/messages") ? apiError(403, "accessNotConfigured") : undefined);
+  expect(await sync(auth)).toMatchObject({ status: "FAILED", errorCode: "GMAIL_API_DISABLED" });
+});

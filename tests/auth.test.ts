@@ -70,6 +70,16 @@ describe("protected endpoints", () => {
     ["patch", "/api/transactions/some-id"],
     ["delete", "/api/transactions/some-id"],
     ["get", "/api/summary"],
+    ["get", "/api/gmail/connect"],
+    ["get", "/api/gmail/status"],
+    ["delete", "/api/gmail/disconnect"],
+    ["post", "/api/gmail/sync"],
+    ["get", "/api/gmail/sync-status"],
+    ["get", "/api/gmail/receipts"],
+    ["get", "/api/gmail/receipts/some-id"],
+    ["patch", "/api/gmail/receipts/some-id"],
+    ["post", "/api/gmail/receipts/some-id/confirm"],
+    ["post", "/api/gmail/receipts/some-id/reject"],
   ] as const;
 
   it.each(endpoints)("%s %s returns 401 without a valid token", async (method, path) => {

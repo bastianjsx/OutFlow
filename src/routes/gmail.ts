@@ -1,5 +1,8 @@
 import { Router, type CookieOptions } from "express";
+import { z } from "zod";
 import { env } from "../config/env.js";
+import { ReceiptStatus } from "../generated/prisma/enums.js";
+import { AppError } from "../middleware/errorHandler.js";
 import { currentUser, requireAuth } from "../middleware/requireAuth.js";
 import {
   disconnect,
@@ -9,6 +12,16 @@ import {
   STATE_LIFETIME_MS,
   type ConnectionResult,
 } from "../services/gmail/connectionService.js";
+import {
+  confirmReceipt,
+  getReceipt,
+  listReceipts,
+  rejectReceipt,
+  updateReceipt,
+} from "../services/gmail/receiptService.js";
+import { getLatestSync, startSync } from "../services/gmail/syncService.js";
+import { isCurrencyCode } from "../services/gmail/validateReceipt.js";
+import { createSchema } from "./transactions.js";
 
 export const gmailRouter = Router();
 
@@ -64,4 +77,61 @@ gmailRouter.get("/status", async (_req, res) => {
 gmailRouter.delete("/disconnect", async (_req, res) => {
   await disconnect(currentUser(res).id);
   res.status(204).end();
+});
+
+// The sync continues after this response. Follow it with GET /sync-status.
+gmailRouter.post("/sync", async (_req, res) => {
+  res.status(202).json({ data: await startSync(currentUser(res).id) });
+});
+
+gmailRouter.get("/sync-status", async (_req, res) => {
+  res.json({ data: await getLatestSync(currentUser(res).id) });
+});
+
+const listSchema = z.strictObject({
+  status: z.enum(ReceiptStatus).optional(),
+  page: z.coerce.number().int().min(1).max(100_000).default(1),
+  pageSize: z.coerce.number().int().min(1).max(100).default(20),
+});
+
+// Uses the same rules as normal transactions where the fields are the same.
+const { merchant, description, amount: rupiah, date, category } = createSchema.shape;
+const updateSchema = z
+  .strictObject({
+    merchant,
+    description,
+    amount: z.number().positive().max(999_999_999_999).multipleOf(0.001),
+    currency: z.string().toUpperCase().refine(isCurrencyCode, "Must be a currency code, such as IDR"),
+    amountIdr: rupiah.nullable(),
+    date,
+    category,
+  })
+  .partial()
+  .refine((body) => Object.keys(body).length > 0, "Send at least one field to change");
+
+gmailRouter.param("id", (_req, _res, next, id) => {
+  if (!z.uuid().safeParse(id).success) throw new AppError(404, "Receipt not found");
+  next();
+});
+
+gmailRouter.get("/receipts", async (req, res) => {
+  const query = listSchema.parse(req.query);
+  res.json({ data: await listReceipts(currentUser(res).id, query) });
+});
+
+gmailRouter.get("/receipts/:id", async (req, res) => {
+  res.json({ data: await getReceipt(currentUser(res).id, req.params.id) });
+});
+
+gmailRouter.patch("/receipts/:id", async (req, res) => {
+  const input = updateSchema.parse(req.body);
+  res.json({ data: await updateReceipt(currentUser(res).id, req.params.id, input) });
+});
+
+gmailRouter.post("/receipts/:id/confirm", async (req, res) => {
+  res.status(201).json({ data: await confirmReceipt(currentUser(res).id, req.params.id) });
+});
+
+gmailRouter.post("/receipts/:id/reject", async (req, res) => {
+  res.json({ data: await rejectReceipt(currentUser(res).id, req.params.id) });
 });
