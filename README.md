@@ -250,6 +250,7 @@ In a sync, `foundCount` counts new emails only and `skippedCount` counts emails 
 | `npm start` | Run the built version |
 | `npm run db:migrate` | Update the database after you change `prisma/schema.prisma` |
 | `npm run db:studio` | See and edit your data in the browser |
+| `npm run db:demo` | Create a demo user with made-up data, and show how to open it. Run it again to start fresh |
 
 Tests use a separate database named `outflow_test` on the same PostgreSQL server. It is created automatically and emptied on every run. Your real `outflow` database is never touched.
 

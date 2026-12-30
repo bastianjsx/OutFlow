@@ -14,7 +14,8 @@
     "typecheck": "tsc --noEmit",
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate dev && prisma generate",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "db:demo": "tsx scripts/demo-data.ts"
   },
   "dependencies": {
     "@googleapis/gmail": "^22.2.0",
