@@ -3,8 +3,14 @@ import { env } from "./env.js";
 export const GMAIL_SCOPE = "https://www.googleapis.com/auth/gmail.readonly";
 
 // Finds emails that are probably receipts. Uses the same rules as the Gmail search box.
-export const RECEIPT_QUERY =
+const RECEIPT_SUBJECTS =
   'subject:(receipt OR invoice OR "order confirmation" OR "payment confirmation" OR struk OR "bukti pembayaran" OR "konfirmasi pembayaran")';
+
+// Bank emails with payment details. Always name the sender AND the subject,
+// because banks also send many promotions and alerts.
+const BANK_EMAILS = ['(from:bca@bca.co.id subject:"Internet Transaction Journal")'];
+
+export const RECEIPT_QUERY = `(${[RECEIPT_SUBJECTS, ...BANK_EMAILS].join(" OR ")})`;
 
 export const gmailConfig = {
   firstSyncDays: env.GMAIL_SYNC_DAYS,

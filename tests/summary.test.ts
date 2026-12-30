@@ -42,6 +42,21 @@ it("has correct totals when this month is January", async () => {
   expect(summary.recent.map((t) => t.amount)).toEqual([7000, 4000, 2000, 1000, 300]);
 });
 
+it("leaves income, top-ups and transfers out of spending", async () => {
+  const { user } = await createUser();
+  await add(user.id, "2026-12-01", 100, "SHOPPING");
+  await add(user.id, "2026-12-02", 5000, "INCOME");
+  await add(user.id, "2026-12-03", 300, "TOP_UP");
+  await add(user.id, "2026-12-04", 400, "TRANSFER");
+  await add(user.id, "2026-11-04", 9000, "INCOME");
+
+  const summary = await getSummary(user.id, noon("2026-12-15"));
+  expect(summary).toMatchObject({ thisMonth: 100, lastMonth: 0, incomeThisMonth: 5000 });
+  expect(summary.monthly.at(-1)).toEqual({ month: "2026-12", total: 100 });
+  expect(summary.byCategory.reduce((sum, item) => sum + item.total, 0)).toBe(100);
+  expect(summary.recent).toHaveLength(5);
+});
+
 it("uses Jakarta time to decide the month", async () => {
   const { user } = await createUser();
   await add(user.id, "2026-12-31", 1);

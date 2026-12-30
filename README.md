@@ -176,13 +176,13 @@ Every endpoint except sign-in and the Gmail callback needs the header `Authoriza
 - `description`: optional text
 - `amount`: whole number from 1 to 2147483647
 - `date`: `YYYY-MM-DD`
-- `category`: `FOOD_BEVERAGE`, `TRANSPORTATION`, `SHOPPING`, `ENTERTAINMENT`, `BILLS_UTILITIES`, `HEALTHCARE`, `EDUCATION`, `TRAVEL` or `OTHER`
+- `category`: `FOOD_BEVERAGE`, `TRANSPORTATION`, `SHOPPING`, `ENTERTAINMENT`, `BILLS_UTILITIES`, `HEALTHCARE`, `EDUCATION`, `TRAVEL`, `OTHER`, or one that is not spending: `INCOME`, `TOP_UP` (to an e-wallet), `TRANSFER` (between your own accounts)
 
 Any other field, including `source`, returns 400.
 
 **List options**: `category`, `from`, `to`, `search`, `sortBy` (`date` or `amount`), `order` (`asc` or `desc`). Leave an option out instead of sending it empty.
 
-**Summary**: `thisMonth` and `lastMonth` are numbers. `byCategory` is a list of `{ category, total }` with all 9 categories. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
+**Summary**: `thisMonth` and `lastMonth` are your spending. `INCOME`, `TOP_UP` and `TRANSFER` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 9 spending categories. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
 
 **Responses**: success is `{ "data": ... }`. An error is `{ "error": { "message": "...", "details": [] } }`. For bad input, `details` lists each `field` and `message`.
 
@@ -234,7 +234,9 @@ In a sync, `foundCount` counts new emails only and `skippedCount` counts emails 
 
 **Privacy:** the backend saves the sender, subject and extracted fields, but never the email body. The Gmail token is encrypted. Attachments, links and remote images are never opened.
 
-**Where to change things:** the search words are in `src/config/gmail.ts`. The reading rules are in `src/services/gmail/extractReceipt.ts`. To use another extractor, implement `ReceiptExtractor` and change one line in `syncService.ts`.
+**Bank emails:** BCA's "Internet Transaction Journal" is included. Add other banks to `BANK_EMAILS` in `src/config/gmail.ts`.
+
+**Where to change things:** the search words are in `src/config/gmail.ts`. After changing them, disconnect and connect Gmail again. Otherwise the next sync only looks at new emails, not at the last 90 days. The reading rules are in `src/services/gmail/extractReceipt.ts`. To use another extractor, implement `ReceiptExtractor` and change one line in `syncService.ts`.
 
 ## Commands
 

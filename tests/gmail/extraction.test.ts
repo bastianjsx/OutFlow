@@ -150,6 +150,160 @@ it("reads a real HTML table from start to end", async () => {
   expect(draft).toMatchObject({ merchant: "Bluebird", amount: "62500", currency: "IDR", date: "2026-12-30", category: "TRANSPORTATION", flags: [] });
 });
 
+describe("BCA transaction journal", () => {
+  // Made-up values in the layout of a real email.
+  const rows = (status: string) => [
+    ["Status", status], ["Transaction Date", "26 Dec 2026 13:29:48"], ["Transaction Type", "QRIS Payment"],
+    ["Payment to", "IDM INDOMARET X"], ["Merchant Location", "JAKARTA, 10000, ID"], ["Acquirer", "BCA"],
+    ["Merchant PAN", "936000000000000001"], ["Terminal ID", "A1B2C3"], ["Source of Fund", "TAHAPAN - 1234****56"],
+    ["Customer PAN", "9360000000000000002"], ["Total Payment", "IDR 54,300.00"], ["RRN", "111222333"],
+    ["Reference No.", "123456789012"],
+  ];
+  const readJournal = async (status: string, separator: string) => {
+    const table = rows(status).map(([label, value]) => `<tr><td>${label}</td><td>${separator}${value}</td></tr>`).join("");
+    const html = `<p>Hello BUDI,<br>You just made a transaction through myBCA.</p><table>${table}</table><p>Please save this email.</p>`;
+    const email = decodeMessage({
+      id: "1",
+      internalDate: String(Date.parse("2026-12-26T13:33:00+07:00")),
+      payload: {
+        mimeType: "text/html",
+        headers: [{ name: "From", value: "BCA <bca@bca.co.id>" }, { name: "Subject", value: "Internet Transaction Journal" }],
+        body: { data: Buffer.from(html).toString("base64url") },
+      },
+    });
+    return validateReceipt(await ruleExtractor.extract(email), email);
+  };
+
+  it.each([[": "], [":</td><td>"], [""]])("reads all fields with separator '%s'", async (separator) => {
+    expect(await readJournal("Successful", separator)).toEqual({
+      merchant: "IDM INDOMARET X", description: null, amount: "54300", currency: "IDR", date: "2026-12-26",
+      category: "SHOPPING", transactionRef: "123456789012", paymentMethod: "TAHAPAN - 1234****56",
+      items: null, flags: [], skipReason: null,
+    });
+  });
+
+  it("skips a failed payment", async () => {
+    expect((await readJournal("Failed", ": ")).skipReason).toBe("PAYMENT_FAILED");
+  });
+});
+
+describe("Google Play receipt", () => {
+  // Made-up values. The item name and its second line can be in one cell or in two rows.
+  it.each([
+    `<tr><td>Contoh Membership (YouTube)<br>Auto-renewing subscription</td><td>Rp 12.900/month</td></tr>`,
+    `<tr><td>Contoh Membership (YouTube)</td><td>Rp 12.900/month</td></tr><tr><td>Auto-renewing subscription</td></tr>`,
+  ])("reads a subscription %#", async (item) => {
+    const html = `<h1>Thank you</h1><p>Your subscription from Google Digital Inc. on Google Play continues and you've been charged. <a href="x">Manage your subscriptions</a></p>
+      <p><b>Order number:</b> GPA.1111-2222-3333-44444..5<br><b>Order date:</b> Dec 15, 2026 3:08:05\u202fPM GMT+7<br><b>Your account:</b> budi@example.com</p>
+      <table><tr><th>Item</th><th>Price</th></tr>${item}<tr><td></td><td>Total: Rp 12.900/month (Includes VAT of Rp 1.278)</td></tr></table>`;
+    const email = decodeMessage({
+      id: "1",
+      internalDate: String(Date.parse("2026-12-15T15:08:00+07:00")),
+      payload: {
+        mimeType: "text/html",
+        headers: [{ name: "From", value: "Google Play <googleplay-noreply@google.com>" }, { name: "Subject", value: "Your Google Play Order Receipt from Dec 15, 2026" }],
+        body: { data: Buffer.from(html).toString("base64url") },
+      },
+    });
+    expect(validateReceipt(await ruleExtractor.extract(email), email)).toMatchObject({
+      merchant: "Google Play", description: "Contoh Membership (YouTube)", amount: "12900", currency: "IDR",
+      date: "2026-12-15", category: "ENTERTAINMENT", transactionRef: "GPA.1111-2222-3333-44444..5", flags: [], skipReason: null,
+    });
+  });
+});
+
+describe("income, top-ups and transfers", () => {
+  const journal = (rows: string) => `Hello BUDI SANTOSO,\nStatus: Successful\nTransaction Date: 26 Dec 2026\n${rows}`;
+  it.each([
+    ["TOP_UP", "Internet Transaction Journal", journal("Transaction Type: Top Up\nPayment to: GOPAY\nTotal Payment: IDR 100,000.00")],
+    ["TOP_UP", "Internet Transaction Journal", journal("Transaction Type: Virtual Account\nPayment to: OVO\nTotal Payment: IDR 100,000.00")],
+    ["TOP_UP", "Bukti pembayaran isi saldo DANA", "Tanggal: 26 Desember 2026\nTotal: Rp 100.000"],
+    ["TRANSFER", "Internet Transaction Journal", journal("Transaction Type: Transfer\nBeneficiary Name: Budi Santoso\nTransfer Amount: IDR 100,000.00")],
+    ["INCOME", "Internet Transaction Journal", journal("You have received a transfer\nFrom: SITI\nTransfer Amount: IDR 100,000.00")],
+    ["INCOME", "Transfer masuk", "Tanggal: 26 Desember 2026\nPengirim: SITI\nJumlah transfer: Rp 100.000"],
+  ])("%s: %s", async (category, subject, text) => {
+    expect(await read({ subject, text })).toMatchObject({ category, amount: "100000", date: "2026-12-26", skipReason: null });
+  });
+
+  it("uses the sender of the money as the merchant for income", async () => {
+    expect((await read({ subject: "Transfer masuk", text: "Dari: SITI\nJumlah transfer: Rp 5.000" })).merchant).toBe("SITI");
+  });
+
+  it("a transfer to somebody else stays an expense for the user to check", async () => {
+    const draft = await read({
+      subject: "Internet Transaction Journal",
+      text: journal("Transaction Type: Transfer\nBeneficiary Name: SITI\nTransfer Amount: IDR 100,000.00"),
+    });
+    expect(draft).toMatchObject({ merchant: "SITI", category: "OTHER", flags: ["UNCERTAIN_CATEGORY"] });
+  });
+
+  it.each([
+    ["a game top-up", "Receipt from Codashop", "Item: Top up Mobile Legends\nTotal: Rp 20.000"],
+    ["a shop that received your payment", "Receipt from Toko", "Kami telah menerima pembayaran Anda.\nWe have received your payment.\nTotal: Rp 20.000"],
+    ["paying with a wallet", "Receipt from Toko", "Metode pembayaran: GoPay\nTotal: Rp 20.000"],
+  ])("%s is still spending", async (_name, subject, text) => {
+    expect(["INCOME", "TOP_UP", "TRANSFER"]).not.toContain((await read({ subject, text })).category);
+  });
+});
+
+describe("Grab receipts", () => {
+  // Made-up values in the layout of real emails.
+  const readGrab = async (html: string, receivedAt: string) => {
+    const email = decodeMessage({
+      id: "1",
+      internalDate: String(Date.parse(receivedAt)),
+      payload: {
+        mimeType: "text/html",
+        headers: [{ name: "From", value: "Grab <no-reply@grab.com>" }, { name: "Subject", value: "Your Grab E-Receipt" }],
+        body: { data: Buffer.from(html).toString("base64url") },
+      },
+    });
+    return validateReceipt(await ruleExtractor.extract(email), email);
+  };
+
+  it("reads a ride", async () => {
+    const draft = await readGrab(
+      `<table><tr><td><b>Bike Hemat</b><h1>Hope you enjoyed<br>your ride!</h1>
+        <div>Picked up on 17 December 2026</div><div>Booking ID: A-B1C2D3E4F5G6</div></td><td><img src="x"></td></tr></table>
+      <table><tr><td>Total Paid</td><td>Rp12.500</td></tr></table>
+      <p>Receipt issued by the driver <a href="x">Budi</a>.</p>
+      <table><tr><td>Breakdown</td></tr><tr><td>Fare</td><td>12.500</td></tr></table>`,
+      "2026-12-17T07:29:00+07:00",
+    );
+    expect(draft).toMatchObject({
+      merchant: "Grab", amount: "12500", currency: "IDR", date: "2026-12-17",
+      category: "TRANSPORTATION", transactionRef: "A-B1C2D3E4F5G6", flags: [], skipReason: null,
+    });
+  });
+
+  const headers = [
+    // The label and value can be in one cell, or in two rows.
+    `<tr><td><b>TOTAL</b><br>Rp 41500</td><td><b>TANGGAL | WAKTU</b><br>17 Dec 26 17:21 +0700</td></tr>`,
+    `<tr><td>TOTAL</td><td>TANGGAL | WAKTU</td></tr><tr><td>Rp 41500</td><td>17 Dec 26 17:21 +0700</td></tr>`,
+  ];
+  it.each(headers)("reads a food order %#", async (header) => {
+    const draft = await readGrab(
+      `<h2>Selamat menikmati makanan Anda!</h2><table>${header}</table>
+      <table><tr><td><div>Jenis Kendaraan:</div><div>GrabFood</div><div>Diterbitkan untuk</div><div>Budi</div>
+        <div>Pesanan ID</div><div>A-Z9Y8X7W6V5</div><div>Pesanan Dari:</div><div>Dapur Contoh! - Kota</div>
+        <div>Jl. Contoh No. 23, RT 001 / RW 011, 10000</div><div>Lokasi Pengantaran:</div><div>Jl. Lain No. 1</div></td>
+      <td><table><tr><td>Detail Pembayaran:</td></tr><tr><td>OVO Cash :</td><td>Rp 41500</td></tr>
+        <tr><td>Detail Pembayaran:</td><td>Jumlah:</td></tr>
+        <tr><td>1x &nbsp; Chicken Katsu With Sauce</td><td>Rp 65000</td></tr>
+        <tr><td>Subtotal</td><td>Rp 65000</td></tr><tr><td>Pajak</td><td>Rp 5900</td></tr>
+        <tr><td>Biaya Pengiriman</td><td>Rp 4000</td></tr><tr><td>Rp10.000 off delivery</td><td>- Rp 4000</td></tr>
+        <tr><td>DISKONABC</td><td>- Rp 25500</td></tr><tr><td>Biaya Pemesanan</td><td>Rp 2000</td></tr>
+        <tr><td>TOTAL (INCL. TAX)</td><td>Rp 41500</td></tr></table></td></tr></table>`,
+      "2026-12-17T17:40:00+07:00",
+    );
+    expect(draft).toEqual({
+      merchant: "Dapur Contoh! - Kota", description: "Chicken Katsu With Sauce", amount: "41500", currency: "IDR",
+      date: "2026-12-17", category: "FOOD_BEVERAGE", transactionRef: "A-Z9Y8X7W6V5", paymentMethod: "OVO Cash",
+      items: [{ name: "Chicken Katsu With Sauce", quantity: 1, price: 65000 }], flags: [], skipReason: null,
+    });
+  });
+});
+
 describe("emails that are not purchases", () => {
   it.each([
     ["REFUND", "Refund receipt from Amazon", "Your refund has been processed. Total: $20.00"],
@@ -206,6 +360,9 @@ describe("numbers and dates", () => {
 
   it("hides card numbers but keeps order numbers", () => {
     expect(hideCardNumbers("Visa 4111-1111-1111-1111")).toBe("Visa **** 1111");
+    expect(hideCardNumbers("4111111111111111")).toBe("**** 1111");
+    expect(hideCardNumbers("Amex 3782 822463 10005")).toBe("Amex **** 0005");
+    expect(hideCardNumbers("Order 4111-1111-1111-11113")).toBe("Order 4111-1111-1111-11113");
     expect(hideCardNumbers("Order 4111111111111112")).toBe("Order 4111111111111112");
   });
 });

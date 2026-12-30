@@ -94,10 +94,14 @@ function daysAfter(date: string, other: string) {
   return (new Date(date).getTime() - new Date(other).getTime()) / 86_400_000;
 }
 
+// 13 to 19 digits together, or in the groups printed on a card: 4-4-4-4 or 4-6-5.
+const CARD_NUMBER =
+  /(?<!\d|\d[ -])(?:\d{13,19}|\d{4}([ -])\d{4}\1\d{4}\1\d{4}|\d{4}([ -])\d{6}\2\d{5})(?![ -]?\d)/g;
+
 // Replaces card numbers with the last four digits. Order numbers can be just as long,
 // so only change numbers that pass the check that all real card numbers pass (Luhn).
 export function hideCardNumbers(value: string) {
-  return value.replace(/(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)/g, (match) => {
+  return value.replace(CARD_NUMBER, (match) => {
     const digits = match.replace(/\D/g, "");
     return isCardNumber(digits) ? `**** ${digits.slice(-4)}` : match;
   });

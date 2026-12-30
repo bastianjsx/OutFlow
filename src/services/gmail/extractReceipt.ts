@@ -9,15 +9,21 @@ const MAX_LINE_LENGTH = 500; // keeps the regular expressions fast on strange em
 // Finds receipt data with rules and regular expressions, in English and Indonesian.
 export const ruleExtractor: ReceiptExtractor = {
   async extract(email) {
-    const lines = email.text.split("\n").map((line) => line.slice(0, MAX_LINE_LENGTH));
+    const lines = email.text
+      .split("\n")
+      // Some tables put the ":" in the second column: "Status<tab>: Successful"
+      .map((line) => line.slice(0, MAX_LINE_LENGTH).replace(/\t ?:[ \t]*/, ": "));
     const text = lines.join("\n");
     const total = findTotal(lines, text);
     const date = findDate(lines, text, email.receivedAt);
     const items = findItems(lines);
-    const merchant = findMerchant(lines, email.subject);
+    const isIncome = INCOME_WORDS.test(`${email.subject}\n${text}`);
+    const merchant =
+      (isIncome ? valueAfter(lines, PAYER_LABEL) : null) ?? findMerchant(lines, email.subject);
     const description =
       items?.map((item) => item.name).join(", ") ??
-      valueAfter(lines, /^(?:item|items|description|product|produk|barang|deskripsi|keterangan|layanan)$/i);
+      valueAfter(lines, /^(?:item|items|description|product|produk|barang|deskripsi|keterangan|layanan)$/i, isNotTableHeader) ??
+      findFirstTableItem(lines);
 
     return {
       merchant,
@@ -25,12 +31,12 @@ export const ruleExtractor: ReceiptExtractor = {
       amount: total.amount,
       currency: total.currency,
       date: date.value,
-      category: findCategory([merchant ?? email.senderName, description, email.subject]),
+      category: isIncome
+        ? "INCOME"
+        : (findMoneyMove(lines, merchant, description, email.subject) ??
+          findCategory([merchant ?? email.senderName, findService(lines), description, email.subject])),
       transactionRef: findReference(lines),
-      paymentMethod: valueAfter(
-        lines,
-        /^(?:payment method|metode pembayaran|cara pembayaran|paid with|paid using|dibayar dengan|pembayaran via)$/i,
-      ),
+      paymentMethod: findPaymentMethod(lines),
       items,
       flags: [...total.flags, ...date.flags],
       skipReason: findSkipReason(email, text, total.amount !== null || total.flags.length > 0),
@@ -51,13 +57,25 @@ function valueAfter(lines: string[], label: RegExp, isValid = (_value: string) =
   for (const [index, line] of lines.entries()) {
     const parts = splitLabel(line) ?? [line, ""];
     if (!label.test(parts[0])) continue;
-    // Without ":" or a tab, a line that is only the label must be followed by the value.
-    const next = lines[index + 1] ?? "";
-    const value = parts[1] || (/[:\t]/.test(next) ? "" : next);
+    // When the label has no value, the value is on the next line, unless that is another label.
+    const next = (lines[index + 1] ?? "").split("\t")[0];
+    const value = parts[1] || (next.includes(":") ? "" : next);
     const firstCell = value.split("\t")[0].trim();
     if (firstCell && isValid(firstCell)) return firstCell;
   }
   return null;
+}
+
+// A table can start with "Description<tab>Qty<tab>Price". Those words are not a value.
+const isNotTableHeader = (value: string) =>
+  !/^(?:qty|quantity|price|amount|jumlah|harga|total|kuantitas)$/i.test(value);
+
+// For a table with only "Item<tab>Price": the name is in the first cell below it.
+function findFirstTableItem(lines: string[]) {
+  const header = lines.findIndex((line) =>
+    /^(?:items?|product|produk|description|deskripsi)\t(?:.*\t)?(?:price|harga|amount|jumlah)$/i.test(line),
+  );
+  return header < 0 ? null : (lines[header + 1] ?? "").split("\t")[0].trim() || null;
 }
 
 // ---------- Total ----------
@@ -65,7 +83,7 @@ function valueAfter(lines: string[], label: RegExp, isValid = (_value: string) =
 // Best label first. "Total paid" is a better answer than "Total" when both are in the email.
 const TOTAL_LABELS = [
   /\b(?:grand total|total paid|amount paid|you paid|total charged|amount charged|total (?:di)?bayar|total pembayaran|total dibayarkan|jumlah (?:yang )?(?:di)?bayar(?:kan)?|jumlah pembayaran|nominal pembayaran)\b/i,
-  /\b(?:order total|invoice total|total amount|total payment|payment amount|total tagihan|total transaksi|nominal transaksi|total pesanan|total belanja|total due)\b/i,
+  /\b(?:order total|invoice total|total amount|total payment|payment amount|total tagihan|total transaksi|nominal transaksi|total pesanan|total belanja|total due|transfer amount|(?:jumlah|nominal) transfer|top[ -]?up amount|(?:jumlah|nominal) top[ -]?up)\b/i,
   /^total\b/i,
 ];
 const NOT_A_TOTAL =
@@ -88,9 +106,16 @@ function findTotal(lines: string[], text: string): Total {
 function moneyAfterLabel(label: RegExp, line: string, nextLine: string): Money[] {
   const match = label.exec(line);
   if (!match) return [];
-  const rest = line.slice(match.index + match[0].length);
+  // Leave out "(includes VAT of Rp 981)", which is not another total.
+  const rest = line
+    .slice(match.index + match[0].length)
+    .replace(/\(\s*(?:incl|termasuk)[^)]*\)/gi, "");
   // Check the words of the label itself, so "Total discount: $5" is not a total.
-  const words = line.slice(0, match.index) + rest.split(/[:\t\d]/)[0];
+  // "Total (incl. tax)" is a final total, so leave that part out.
+  const words = (line.slice(0, match.index) + rest.split(/[:\t\d]/)[0]).replace(
+    /\(?\b(?:incl|termasuk)[^)]*\)?/i,
+    "",
+  );
   if (NOT_A_TOTAL.test(words)) return [];
 
   const sameLine = readMoney(rest);
@@ -155,7 +180,7 @@ function findDate(lines: string[], text: string, receivedAt: Date) {
 // ---------- Merchant ----------
 
 const MERCHANT_LABEL =
-  /^(?:merchant|merchant name|nama merchant|store|store name|toko|nama toko|penjual|seller|sold by|restaurant|restoran|outlet|paid to|dibayar ke|penerima)$/i;
+  /^(?:merchant|merchant name|nama merchant|store|store name|toko|nama toko|penjual|seller|sold by|restaurant|restoran|outlet|paid to|payment to|order(?:ed)? from|pesanan dari|dibayar ke|pembayaran ke|penerima|nama penerima|transfer to|beneficiary(?: name)?|recipient(?: name)?)$/i;
 const SUBJECT_MERCHANT = [
   /\b(?:receipt|invoice|order confirmation|payment confirmation|purchase|order)\b.*?\b(?:from|at)\s+(.+)$/i,
   /\b(?:struk|invoice|faktur|bukti pembayaran|konfirmasi pembayaran|pembelian|pesanan)\b.*?\b(?:dari|di|ke|kepada)\s+(.+)$/i,
@@ -165,18 +190,21 @@ const NOT_A_MERCHANT =
   /^(?:your|the|an?|my|recent|latest|new|digital|monthly|online|order|payment|purchase|transaction|trip|tax|sales|e|kami|anda|us)$/i;
 
 function findMerchant(lines: string[], subject: string) {
-  const labelled = valueAfter(
-    lines.filter((line) => /[:\t]/.test(line)),
-    MERCHANT_LABEL,
-  );
-  if (labelled) return labelled;
+  // Needs a ":" or a tab, because words such as "Toko" also appear in normal sentences.
+  for (const [index, line] of lines.entries()) {
+    if (!/[:\t]/.test(line)) continue;
+    const labelled = valueAfter(lines.slice(index, index + 2), MERCHANT_LABEL);
+    if (labelled) return labelled;
+  }
 
   for (const pattern of SUBJECT_MERCHANT) {
     const name = pattern
       .exec(subject)?.[1]
       .replace(/\s*(?:[#([|]|\s[-–—]\s|\b(?:no|nomor|on|pada|tanggal)\b\.?\s).*$/i, "")
-      .replace(/[\s.,!:]+$/, "");
-    if (name && !NOT_A_MERCHANT.test(name) && !/^\d/.test(name)) return name;
+      .replace(/[\s.,!:]+$/, "")
+      .replace(/\s+(?:order|payment|purchase)$/i, "");
+    // "Receipt from Dec 15, 2026" has a date there, not a shop.
+    if (name && findDates(name, false).length === 0 && !NOT_A_MERCHANT.test(name) && !/^\d/.test(name)) return name;
   }
   return null;
 }
@@ -207,7 +235,7 @@ function findItems(lines: string[]): ReceiptItem[] | null {
 }
 
 const REFERENCE_LABEL =
-  /^(?:(?:order|invoice|receipt|transaction|payment|booking|reference|ref)\s?(?:number|no\.?|id|#|code|ref(?:erence)?)|order|invoice|reference|(?:no\.?|nomor|kode|id)\s(?:pesanan|transaksi|invoice|faktur|referensi|struk|order|booking|pembayaran))$/i;
+  /^(?:(?:order|invoice|receipt|transaction|payment|booking|reference|ref)\s?(?:number|no\.?|id|#|code|ref(?:erence)?)|order|invoice|reference|(?:pesanan|transaksi)\sid|(?:no\.?|nomor|kode|id)\s(?:pesanan|transaksi|invoice|faktur|referensi|struk|order|booking|pembayaran))$/i;
 const REFERENCE = /^#?([A-Z0-9][A-Z0-9/_.-]{3,59})$/i;
 
 function findReference(lines: string[]) {
@@ -222,19 +250,80 @@ function findReference(lines: string[]) {
   return null;
 }
 
+// ---------- Payment method ----------
+
+const PAYMENT_LABEL =
+  /^(?:payment method|metode pembayaran|cara pembayaran|paid with|paid using|dibayar dengan|pembayaran via|source of funds?|sumber dana)$/i;
+// A wallet with an amount behind it, such as "OVO Cash : Rp 41.000"
+const WALLET_LINE = /^((?:OVO|GoPay|DANA|ShopeePay|LinkAja|GrabPay|QRIS)\b[^:\t\d]{0,20}?) ?[:\t]/;
+
+function findPaymentMethod(lines: string[]) {
+  const labelled = valueAfter(lines, PAYMENT_LABEL);
+  if (labelled) return labelled;
+  const line = lines.find((text) => WALLET_LINE.test(text) && findMoney(text).length > 0);
+  return (line && WALLET_LINE.exec(line)?.[1].trim()) || null;
+}
+
 // ---------- Category ----------
+
+// ---------- Income, top-ups and transfers ----------
+
+// Only when YOU received money. "We received your payment" is a normal purchase.
+const INCOME_WORDS =
+  /\byou(?:'ve| have)?(?: just)? received (?:an? )?(?:incoming )?(?:transfer|payment|money|funds|Rp|IDR)|\bincoming transfer\b|\b(?:transfer|dana|uang) masuk\b|\banda (?:telah |baru saja |sudah )?menerima (?:transfer|dana|uang|pembayaran)\b/i;
+const PAYER_LABEL =
+  /^(?:from|dari|sender|sender name|pengirim|nama pengirim|transfer from|transfer dari|received from|diterima dari)$/i;
+
+const WALLET = "gopay|go-pay|ovo|dana|shopeepay|linkaja|e-?wallet|e-?money|flazz|brizzi|tapcash";
+const WALLET_WORD = new RegExp(String.raw`\b(?:${WALLET})\b`, "i");
+const TOP_UP_WORD = /\btop[ -]?up\b|\bisi (?:ulang )?saldo\b/i;
+const ONLY_A_WALLET = new RegExp(String.raw`^(?:${WALLET})(?: (?:top[ -]?up|customer|wallet|indonesia))*$`, "i");
+
+// Returns null for a normal purchase, and for a transfer to somebody else.
+function findMoneyMove(
+  lines: string[],
+  merchant: string | null,
+  description: string | null,
+  subject: string,
+): Category | null {
+  const type = valueAfter(lines, /^(?:transaction type|jenis transaksi|tipe transaksi)$/i);
+  const texts = [type, merchant, description, subject].join("\n");
+  // Both words are needed: "Top up Mobile Legends" is spending, "Top up GoPay" is not.
+  if (TOP_UP_WORD.test(texts) && WALLET_WORD.test(texts)) return "TOP_UP";
+  if (merchant && ONLY_A_WALLET.test(merchant)) return "TOP_UP";
+
+  // The email greets you by name. The same name as the receiver means it is your own account.
+  const greeting = lines
+    .map((line) => /^(?:hello|hi|dear|halo|hai|yth\.?)\s+([^,:\t]{3,60})/i.exec(line)?.[1])
+    .find(Boolean);
+  const letters = (name: string) => name.toUpperCase().replace(/[^A-Z]/g, "");
+  const isTransfer = /\btransfer\b/i.test(`${type}\n${subject}`);
+  return isTransfer && greeting && merchant && letters(greeting) === letters(merchant) ? "TRANSFER" : null;
+}
+
+// Apps such as Grab sell both rides and food. This finds the part that says which one it was.
+const SERVICE_LINE =
+  /\b(?:enjoyed your (?:ride|trip)|enjoy(?:ed)? your (?:meal|food)|menikmati (?:makanan|perjalanan))\b/i;
+
+function findService(lines: string[]) {
+  return (
+    valueAfter(lines, /^(?:jenis kendaraan|vehicle type|jenis layanan|service type)$/i) ??
+    SERVICE_LINE.exec(lines.join(" "))?.[0] ??
+    null
+  );
+}
 
 const CATEGORY_WORDS: Partial<Record<Category, RegExp>> = {
   FOOD_BEVERAGE:
-    /\b(?:starbucks|mcdonald'?s?|kfc|burger|pizza|coffee|kopi|cafe|café|restaurants?|restoran|resto|warung|bakery|bakso|nasi|ayam|sushi|gofood|grabfood|shopeefood|foodpanda|ubereats|doordash|americano|latte|makan(?:an)?|lunch|dinner)\b/i,
+    /\b(?:starbucks|mcdonald'?s?|kfc|burger|pizza|coffee|kopi|cafe|café|restaurants?|restoran|resto|warung|bakery|bakso|nasi|ayam|sushi|gofood|grabfood|shopeefood|foodpanda|ubereats|doordash|americano|latte|makan(?:an)?|meal|food|lunch|dinner)\b/i,
   TRANSPORTATION:
-    /\b(?:uber|lyft|taxi|taksi|bluebird|gocar|goride|grabcar|grabbike|maxim|mrt|lrt|transjakarta|parking|parkir|toll|tol|pertamina|shell|bensin|fuel|trip with)\b/i,
+    /\b(?:uber|lyft|taxi|taksi|bluebird|gocar|goride|grabcar|grabbike|maxim|mrt|lrt|transjakarta|parking|parkir|toll|tol|pertamina|shell|bensin|fuel|trip with|your ride|your trip|perjalanan)\b/i,
   SHOPPING:
     /\b(?:amazon|tokopedia|shopee|lazada|blibli|zalora|uniqlo|h&m|ikea|ebay|etsy|indomaret|alfamart|supermarket)\b/i,
   ENTERTAINMENT:
-    /\b(?:netflix|spotify|steam|disney|hbo|vidio|youtube premium|playstation|nintendo|xxi|cgv|cinema|bioskop|concert|konser|games?)\b/i,
+    /\b(?:netflix|spotify|steam|disney|hbo|vidio|youtube|playstation|nintendo|xxi|cgv|cinema|bioskop|concert|konser|games?)\b/i,
   BILLS_UTILITIES:
-    /\b(?:pln|electricity|listrik|pdam|water bill|internet|indihome|telkomsel|xl axiata|indosat|pulsa|bpjs|insurance|asuransi|google one|icloud)\b/i,
+    /\b(?:pln|electricity|listrik|pdam|water bill|internet (?:bill|service|plan)|(?:tagihan|paket) internet|indihome|telkomsel|xl axiata|indosat|pulsa|bpjs|insurance|asuransi|google one|icloud)\b/i,
   HEALTHCARE:
     /\b(?:pharmacy|apotek|apotik|clinic|klinik|hospital|rumah sakit|halodoc|alodokter|doctor|dokter|dental|obat|medicine)\b/i,
   EDUCATION:
@@ -264,7 +353,7 @@ const SKIP_RULES: { reason: SkipReason; subject: RegExp; text?: RegExp }[] = [
   {
     reason: "PAYMENT_FAILED",
     subject: /\b(?:payment|transaction|card)\b.*\b(?:failed|declined|unsuccessful)\b|(?:pembayaran|transaksi)\b.*\b(?:gagal|ditolak|tidak berhasil)\b/i,
-    text: /\b(?:your payment (?:has )?(?:failed|was declined|was unsuccessful|could not be processed)|pembayaran (?:anda )?(?:gagal|ditolak|tidak berhasil))\b/i,
+    text: /\b(?:your payment (?:has )?(?:failed|was declined|was unsuccessful|could not be processed)|pembayaran (?:anda )?(?:gagal|ditolak|tidak berhasil))\b|^status ?: ?(?:failed|unsuccessful|declined|gagal|ditolak|tidak berhasil)\b/im,
   },
   {
     reason: "CANCELLED",

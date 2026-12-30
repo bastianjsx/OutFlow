@@ -18,6 +18,11 @@ enum Category {
   EDUCATION
   TRAVEL
   OTHER
+
+  // Not spending: the summary leaves these out of the totals.
+  INCOME // money you received
+  TOP_UP // money moved to an e-wallet
+  TRANSFER // money moved between your own accounts
 }
 
 enum Source {

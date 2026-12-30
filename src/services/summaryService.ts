@@ -4,6 +4,10 @@ import { toTransactionResponse } from "./transactionService.js";
 
 const MONTHS_SHOWN = 6;
 
+// Money that comes in or only moves between your own accounts is not spending.
+const NOT_SPENDING: Category[] = ["INCOME", "TOP_UP", "TRANSFER"];
+const SPENDING_CATEGORIES = Object.values(Category).filter((item) => !NOT_SPENDING.includes(item));
+
 // "now" can be passed in, so tests can check any month.
 export async function getSummary(userId: string, now = new Date()) {
   const { year, month } = currentMonthInJakarta(now);
@@ -29,18 +33,24 @@ export async function getSummary(userId: string, now = new Date()) {
   const total = (rows: typeof dailyTotals) =>
     rows.reduce((sum, row) => sum + (row._sum.amount ?? 0), 0);
 
-  const thisMonthRows = dailyTotals.filter((row) => monthKey(row.date) === monthKey(firstDay(month)));
+  const isThisMonth = (row: (typeof dailyTotals)[number]) =>
+    monthKey(row.date) === monthKey(firstDay(month));
+  const spending = dailyTotals.filter((row) => !NOT_SPENDING.includes(row.category));
+  const thisMonthRows = spending.filter(isThisMonth);
 
   // Oldest month first, this month last.
   const monthly = Array.from({ length: MONTHS_SHOWN }, (_, index) => {
     const key = monthKey(firstDay(month - MONTHS_SHOWN + 1 + index));
-    return { month: key, total: total(dailyTotals.filter((row) => monthKey(row.date) === key)) };
+    return { month: key, total: total(spending.filter((row) => monthKey(row.date) === key)) };
   });
 
   return {
     thisMonth: total(thisMonthRows),
     lastMonth: monthly[MONTHS_SHOWN - 2].total,
-    byCategory: Object.values(Category).map((category) => ({
+    incomeThisMonth: total(
+      dailyTotals.filter((row) => row.category === "INCOME" && isThisMonth(row)),
+    ),
+    byCategory: SPENDING_CATEGORIES.map((category) => ({
       category,
       total: total(thisMonthRows.filter((row) => row.category === category)),
     })),
