@@ -29,3 +29,6 @@ app.use("/api/gmail", gmailRouter);
 // These two must stay last.
 app.use(notFound);
 app.use(errorHandler);
+
+// Vercel starts the app from here. Everywhere else, server.ts does.
+export default app;

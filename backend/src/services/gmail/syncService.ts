@@ -1,5 +1,6 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { gmail_v1 } from "@googleapis/gmail";
+import { waitUntil } from "@vercel/functions";
 import { db } from "../../config/db.js";
 import { gmailConfig, RECEIPT_QUERY } from "../../config/gmail.js";
 import { Prisma, type GmailConnection, type GmailSync } from "../../generated/prisma/client.js";
@@ -13,12 +14,15 @@ import { decryptToken } from "./tokenCrypto.js";
 import { hideCardNumbers, validateReceipt } from "./validateReceipt.js";
 
 const ONE_DAY_MS = 86_400_000;
+// Twice the normal time of the biggest sync, plus 5 minutes. After that it was surely interrupted.
+const MAX_SYNC_MS = 300_000 + 2 * gmailConfig.maxMessagesPerSync * gmailConfig.messageDelayMs;
 const MAX_FAILURES_IN_A_ROW = 3; // then Google is probably down, so stop
 
 // To use another extractor, change this line.
 const extractor: ReceiptExtractor = ruleExtractor;
 
 export async function startSync(userId: string) {
+  await failOldSyncs(userId);
   const { sync, connection } = await db.$transaction(async (tx) => {
     // Lock the connection, so two requests at the same moment cannot both start a sync.
     await tx.$queryRaw`SELECT id FROM "GmailConnection" WHERE "userId" = ${userId} FOR UPDATE`;
@@ -33,19 +37,30 @@ export async function startSync(userId: string) {
     return { sync: await tx.gmailSync.create({ data: { userId } }), connection };
   });
 
-  void runSync(sync, connection); // not awaited: it continues after the response
+  // Continues after the response. Vercel stops a function early unless we ask it to wait.
+  waitUntil(runSync(sync, connection));
   return toSyncResponse(sync);
 }
 
 export async function getLatestSync(userId: string) {
+  await failOldSyncs(userId);
   const sync = await db.gmailSync.findFirst({ where: { userId }, orderBy: { startedAt: "desc" } });
   return sync && toSyncResponse(sync);
 }
 
-// Called when the server starts. Nothing can be running yet, so these were interrupted.
+// Called when our own server starts. Nothing can be running yet, so these were interrupted.
 export async function failInterruptedSyncs() {
+  await failSyncs({});
+}
+
+// Vercel runs several copies without a clear start, so there only the age shows an interrupted sync.
+async function failOldSyncs(userId: string) {
+  await failSyncs({ userId, startedAt: { lt: new Date(Date.now() - MAX_SYNC_MS) } });
+}
+
+async function failSyncs(where: Prisma.GmailSyncWhereInput) {
   await db.gmailSync.updateMany({
-    where: { status: "RUNNING" },
+    where: { ...where, status: "RUNNING" },
     data: { status: "FAILED", errorCode: "SERVER_RESTARTED", finishedAt: new Date() },
   });
 }

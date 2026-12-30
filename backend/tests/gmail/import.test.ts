@@ -164,6 +164,16 @@ describe("sync", () => {
     expect(await db.gmailSync.findUnique({ where: { id: stuck.id } })).toMatchObject({
       status: "FAILED", errorCode: "SERVER_RESTARTED",
     });
+
+    // On Vercel, only the age shows that a sync was interrupted.
+    const status = async () => (await api.get("/api/gmail/sync-status").set(auth)).body.data;
+    const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
+    const { id } = await db.gmailSync.create({ data: { userId: user.id } });
+    await db.gmailSync.update({ where: { id }, data: { startedAt: minutesAgo(5) } });
+    await db.gmailSync.deleteMany({ where: { userId: user.id, id: { not: id } } });
+    expect(await status()).toMatchObject({ id, status: "RUNNING" });
+    await db.gmailSync.update({ where: { id }, data: { startedAt: minutesAgo(15) } });
+    expect(await status()).toMatchObject({ id, status: "FAILED", errorCode: "SERVER_RESTARTED" });
   });
 
   it("never logs email content", async () => {
