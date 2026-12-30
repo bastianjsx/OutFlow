@@ -1,6 +1,6 @@
 # Outflow backend
 
-A small API for a personal expense tracker. Built with Express, TypeScript, PostgreSQL and Prisma. Users sign in with Google and can import receipts from Gmail. Transactions are always in whole rupiah (IDR).
+A small API for a personal expense tracker. Built with Express, TypeScript, PostgreSQL and Prisma. Users sign in with Google and can import receipts from Gmail. The website is in [frontend](frontend/README.md). Transactions are always in whole rupiah (IDR).
 
 The commands below are for Windows PowerShell. Run them in the project folder.
 
@@ -23,7 +23,7 @@ PostgreSQL then runs in the background and starts with your computer. You do not
 5. Under **Authorized JavaScript origins**, add these three addresses:
    - `http://localhost`
    - `http://localhost:3000` (the test page)
-   - `http://localhost:5173` (your React app later)
+   - `http://localhost:5173` (the website)
 6. Create it and copy the **Client ID**. It ends in `.apps.googleusercontent.com`. You do not need the client secret.
 
 Changes in Google's settings can take a few minutes to work.
@@ -64,7 +64,7 @@ Open `.env` and fill in:
 | `FRONTEND_URL` | The only website that may call this API from a browser |
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET` | From step 3 |
 | `GMAIL_REDIRECT_URI` | The same address as in step 3 |
-| `GMAIL_RESULT_URL` | Where the browser goes after connecting Gmail |
+| `GMAIL_RESULT_URL` | Where the browser goes after connecting Gmail. For the website: `http://localhost:5173/settings?tab=email` |
 | `GMAIL_TOKEN_KEY` | The text printed by the second `node` command |
 | `GMAIL_SYNC_DAYS`, `GMAIL_SYNC_MAX_MESSAGES` | Optional: how far back the first sync looks (90), and the most new emails in one sync (200) |
 
@@ -99,8 +99,8 @@ $new
 
 # Get one, list, and filter
 (Invoke-RestMethod "$api/transactions/$($new.id)" -Headers $headers).data
-(Invoke-RestMethod "$api/transactions" -Headers $headers).data
-(Invoke-RestMethod "$api/transactions?category=FOOD_BEVERAGE&search=kopi" -Headers $headers).data
+(Invoke-RestMethod "$api/transactions" -Headers $headers).data.items
+(Invoke-RestMethod "$api/transactions?category=FOOD_BEVERAGE&search=kopi" -Headers $headers).data.items
 
 # Update
 (Invoke-RestMethod "$api/transactions/$($new.id)" -Method Patch -Headers $headers -ContentType "application/json" -Body '{ "amount": 30000 }').data
@@ -114,7 +114,7 @@ Invoke-RestMethod "$api/transactions/$($new.id)" -Method Delete -Headers $header
 
 ## 7. Import receipts from Gmail
 
-1. On <http://localhost:3000/test-login.html>, sign in and click **Connect Gmail**. Approve access. The page then shows `Gmail result: connected`.
+1. On <http://localhost:3000/test-login.html>, sign in and click **Connect Gmail**. Approve access. The browser then opens the address in `GMAIL_RESULT_URL` with `gmail=connected` at the end.
 2. In PowerShell, use `$headers` and `$api` from step 6:
 
 ```powershell
@@ -180,9 +180,11 @@ Every endpoint except sign-in and the Gmail callback needs the header `Authoriza
 
 Any other field, including `source`, returns 400.
 
-**List options**: `category`, `from`, `to`, `search`, `sortBy` (`date` or `amount`), `order` (`asc` or `desc`). Leave an option out instead of sending it empty.
+**List options**: `category`, `from`, `to`, `search`, `sortBy` (`date` or `amount`), `order` (`asc` or `desc`), `page`, `pageSize` (at most 100). Leave an option out instead of sending it empty.
 
-**Summary**: `thisMonth` and `lastMonth` are your spending. `INCOME`, `TOP_UP` and `TRANSFER` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 9 spending categories. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
+**List response**: `{ items, page, pageSize, total, totals }`. `totals` has `spending`, `income` and `largestSpending` for all matching transactions, not only this page.
+
+**Summary**: `thisMonth` and `lastMonth` are your spending. `INCOME`, `TOP_UP` and `TRANSFER` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 9 spending categories for this month, and `byCategoryLastMonth` is the same for last month. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
 
 **Responses**: success is `{ "data": ... }`. An error is `{ "error": { "message": "...", "details": [] } }`. For bad input, `details` lists each `field` and `message`.
 

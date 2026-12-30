@@ -59,8 +59,16 @@ it("User A cannot read, change, or delete User B's transactions", async () => {
   expect((await api.get(path).set(a.auth)).status).toBe(404);
   expect((await api.patch(path).set(a.auth).send({ amount: 1 })).status).toBe(404);
   expect((await api.delete(path).set(a.auth)).status).toBe(404);
-  expect((await api.get("/api/transactions").set(a.auth)).body.data).toEqual([]);
-  expect((await api.get("/api/transactions?search=kopi").set(a.auth)).body.data).toEqual([]);
+  expect((await api.get("/api/transactions").set(a.auth)).body.data).toMatchObject({
+    items: [],
+    total: 0,
+    totals: { spending: 0, income: 0, largestSpending: 0 },
+  });
+  expect((await api.get("/api/transactions?search=kopi").set(a.auth)).body.data).toMatchObject({
+    items: [],
+    total: 0,
+    totals: { spending: 0, income: 0, largestSpending: 0 },
+  });
 
   // B's transaction is still there and unchanged.
   expect((await api.get(path).set(b.auth)).body.data).toEqual(body.data);
@@ -103,6 +111,8 @@ describe("bad input returns 400", () => {
     "sortBy=merchant",
     "order=up",
     "unknown=1",
+    "page=0",
+    "pageSize=101",
   ])("list: ?%s", async (query) => {
     const { auth } = await createUser();
     expect((await api.get(`/api/transactions?${query}`).set(auth)).status).toBe(400);
@@ -143,6 +153,27 @@ describe("list filters and sorting", async () => {
   ])("%s", async (_name, query, merchants) => {
     const res = await api.get(`/api/transactions?${query}`).set(auth);
     expect(res.status).toBe(200);
-    expect(res.body.data.map((t: { merchant: string }) => t.merchant)).toEqual(merchants);
+    expect(res.body.data.items.map((t: { merchant: string }) => t.merchant)).toEqual(merchants);
   });
+});
+
+it("shows pages, with totals for all matching transactions", async () => {
+  const { auth } = await createUser();
+  const add = (merchant: string, amount: number, category: string) =>
+    api.post("/api/transactions").set(auth).send({ merchant, amount, date: "2026-05-01", category }).expect(201);
+  // All on the same date, so the order between pages must still be fixed.
+  for (const [index, amount] of [100, 200, 300].entries()) await add(`Shop ${index}`, amount, "SHOPPING");
+  await add("Salary", 5000, "INCOME");
+  await add("GoPay", 700, "TOP_UP");
+
+  const get = async (query: string) => (await api.get(`/api/transactions?${query}`).set(auth)).body.data;
+  const pages = [await get("pageSize=2"), await get("pageSize=2&page=2"), await get("pageSize=2&page=3")];
+  const ids = pages.flatMap((page) => page.items.map((item: { id: string }) => item.id));
+  expect(new Set(ids).size).toBe(5);
+  for (const page of pages) {
+    expect(page.total).toBe(5);
+    expect(page.totals).toEqual({ spending: 600, income: 5000, largestSpending: 300 });
+  }
+  expect(await get("category=SHOPPING&pageSize=1")).toMatchObject({ total: 3, totals: { spending: 600, income: 0 } });
+  expect((await get("page=9")).items).toEqual([]);
 });

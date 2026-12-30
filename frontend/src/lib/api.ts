@@ -1,0 +1,126 @@
+import { clearToken, getToken } from "@/lib/session"
+import type {
+  GmailConnection,
+  GmailSync,
+  Page,
+  Receipt,
+  ReceiptChanges,
+  ReceiptStatus,
+  Summary,
+  Transaction,
+  TransactionInput,
+  TransactionPage,
+  TransactionQuery,
+  User,
+} from "@/lib/types"
+
+// The only file that talks to the backend.
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000"
+const TIMEOUT_MS = 30_000
+
+type FieldError = { field: string; message: string }
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number, // 0 means: no answer from the server
+    message: string,
+    readonly details: FieldError[] = []
+  ) {
+    super(message)
+  }
+
+  // { amount: "Is required" }, to show next to each input.
+  get fieldErrors(): Record<string, string> {
+    return Object.fromEntries(this.details.map(({ field, message }) => [field, message]))
+  }
+}
+
+export function errorMessage(error: unknown) {
+  return error instanceof ApiError ? error.message : "Something went wrong. Please try again."
+}
+
+type RequestOptions = {
+  query?: Record<string, string | number | undefined>
+  body?: unknown
+  credentials?: RequestCredentials
+}
+
+async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
+  const url = new URL(path, API_URL)
+  for (const [name, value] of Object.entries(options.query ?? {})) {
+    if (value !== undefined && value !== "") url.searchParams.set(name, String(value))
+  }
+
+  const token = getToken()
+  const headers: Record<string, string> = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  if (options.body !== undefined) headers["Content-Type"] = "application/json"
+
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method,
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      credentials: options.credentials ?? "omit",
+      cache: "no-store",
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    })
+  } catch {
+    throw new ApiError(0, "We cannot reach the server. Check that it is running and try again.")
+  }
+
+  if (response.status === 204) return undefined as T
+  const body = (await response.json().catch(() => null)) as {
+    data?: T
+    error?: { message?: string; details?: FieldError[] }
+  } | null
+  if (response.ok && body && "data" in body) return body.data as T
+
+  // Sign out, but only if nobody signed in again while we were waiting.
+  if (response.status === 401 && token && token === getToken()) clearToken("expired")
+  throw new ApiError(
+    response.status,
+    body?.error?.message ?? "Something went wrong. Please try again.",
+    body?.error?.details
+  )
+}
+
+export const api = {
+  signIn: (idToken: string) =>
+    request<{ token: string; user: User }>("POST", "/api/auth/google", { body: { idToken } }),
+  getMe: () => request<User>("GET", "/api/auth/me"),
+
+  getSummary: () => request<Summary>("GET", "/api/summary"),
+
+  listTransactions: (query: TransactionQuery) =>
+    request<TransactionPage>("GET", "/api/transactions", { query }),
+  getTransaction: (id: string) =>
+    request<Transaction>("GET", `/api/transactions/${encodeURIComponent(id)}`),
+  createTransaction: (body: TransactionInput) =>
+    request<Transaction>("POST", "/api/transactions", { body }),
+  updateTransaction: (id: string, body: TransactionInput) =>
+    request<Transaction>("PATCH", `/api/transactions/${id}`, { body }),
+  deleteTransaction: (id: string) => request<void>("DELETE", `/api/transactions/${id}`),
+
+  getGmailConnection: () => request<GmailConnection>("GET", "/api/gmail/status"),
+  // The backend sets a cookie here. It checks that the same browser comes back from Google.
+  connectGmail: () =>
+    request<{ url: string }>("GET", "/api/gmail/connect", { credentials: "include" }),
+  disconnectGmail: () => request<void>("DELETE", "/api/gmail/disconnect"),
+  startSync: () => request<GmailSync>("POST", "/api/gmail/sync"),
+  getLatestSync: () => request<GmailSync | null>("GET", "/api/gmail/sync-status"),
+
+  listReceipts: (query: { status: ReceiptStatus; page?: number; pageSize?: number }) =>
+    request<Page<Receipt>>("GET", "/api/gmail/receipts", { query }),
+  getReceipt: (id: string) =>
+    request<Receipt>("GET", `/api/gmail/receipts/${encodeURIComponent(id)}`),
+  updateReceipt: (id: string, body: ReceiptChanges) =>
+    request<Receipt>("PATCH", `/api/gmail/receipts/${id}`, { body }),
+  confirmReceipt: (id: string) =>
+    request<{ receipt: Receipt; transaction: Transaction }>(
+      "POST",
+      `/api/gmail/receipts/${id}/confirm`
+    ),
+  rejectReceipt: (id: string) => request<Receipt>("POST", `/api/gmail/receipts/${id}/reject`),
+}

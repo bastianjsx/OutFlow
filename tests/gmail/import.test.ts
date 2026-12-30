@@ -185,7 +185,7 @@ describe("review", () => {
     return { user, auth, item, path: `/api/gmail/receipts/${item.id}` };
   }
   const summary = async (auth: Auth) => (await api.get("/api/summary").set(auth)).body.data;
-  const transactions = async (auth: Auth) => (await api.get("/api/transactions").set(auth)).body.data;
+  const transactions = async (auth: Auth) => (await api.get("/api/transactions").set(auth)).body.data.items;
 
   it("changes analytics only after confirming, and confirms only once", async () => {
     const { auth, path } = await importOne();

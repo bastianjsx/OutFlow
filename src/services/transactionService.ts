@@ -2,6 +2,9 @@ import { db } from "../config/db.js";
 import type { Category, Prisma, Source, Transaction } from "../generated/prisma/client.js";
 import { AppError } from "../middleware/errorHandler.js";
 
+// Money that comes in or only moves between your own accounts is not spending.
+export const NOT_SPENDING: Category[] = ["INCOME", "TOP_UP", "TRANSFER"];
+
 export type TransactionInput = {
   merchant: string;
   description?: string | null;
@@ -17,10 +20,12 @@ export type TransactionFilters = {
   search?: string;
   sortBy: "date" | "amount";
   order: "asc" | "desc";
+  page: number;
+  pageSize: number;
 };
 
 export async function listTransactions(userId: string, filters: TransactionFilters) {
-  const { category, from, to, search, sortBy, order } = filters;
+  const { category, from, to, search, sortBy, order, page, pageSize } = filters;
   const where: Prisma.TransactionWhereInput = { userId, category };
 
   if (from || to) {
@@ -34,12 +39,41 @@ export async function listTransactions(userId: string, filters: TransactionFilte
     ];
   }
 
-  const transactions = await db.transaction.findMany({
-    where,
-    // createdAt decides the order when two transactions have the same date or amount.
-    orderBy: [{ [sortBy]: order }, { createdAt: order }],
-  });
-  return transactions.map(toTransactionResponse);
+  const [transactions, categories] = await Promise.all([
+    db.transaction.findMany({
+      where,
+      // createdAt and id decide the order when two transactions have the same date or amount,
+      // so no transaction is shown twice or skipped between pages.
+      orderBy: [{ [sortBy]: order }, { createdAt: order }, { id: order }],
+      skip: (page - 1) * pageSize,
+      take: pageSize,
+    }),
+    // Totals cover every matching transaction, not only this page.
+    db.transaction.groupBy({
+      by: ["category"],
+      where,
+      _sum: { amount: true },
+      _max: { amount: true },
+      _count: true,
+    }),
+  ]);
+
+  const spending = categories.filter((row) => !NOT_SPENDING.includes(row.category));
+  const income = categories.filter((row) => row.category === "INCOME");
+  const sum = (rows: typeof categories) =>
+    rows.reduce((total, row) => total + (row._sum.amount ?? 0), 0);
+
+  return {
+    items: transactions.map(toTransactionResponse),
+    page,
+    pageSize,
+    total: categories.reduce((count, row) => count + row._count, 0),
+    totals: {
+      spending: sum(spending),
+      income: sum(income),
+      largestSpending: Math.max(0, ...spending.map((row) => row._max.amount ?? 0)),
+    },
+  };
 }
 
 export async function getTransaction(userId: string, id: string) {

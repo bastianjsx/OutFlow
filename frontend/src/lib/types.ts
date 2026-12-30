@@ -1,0 +1,137 @@
+// The shapes that the Outflow backend sends. Keep these the same as the backend.
+
+export type SpendingCategory =
+  | "FOOD_BEVERAGE"
+  | "TRANSPORTATION"
+  | "SHOPPING"
+  | "ENTERTAINMENT"
+  | "BILLS_UTILITIES"
+  | "HEALTHCARE"
+  | "EDUCATION"
+  | "TRAVEL"
+  | "OTHER"
+
+export type Category = SpendingCategory | "INCOME" | "TOP_UP" | "TRANSFER"
+
+export type User = {
+  id: string
+  email: string
+  name: string
+  picture: string | null
+  createdAt: string
+}
+
+export type Transaction = {
+  id: string
+  merchant: string
+  description: string | null
+  amount: number // always whole rupiah
+  date: string // "YYYY-MM-DD"
+  category: Category
+  source: "MANUAL" | "EMAIL"
+}
+
+export type TransactionInput = {
+  merchant: string
+  description: string | null
+  amount: number
+  date: string
+  category: Category
+}
+
+export type Page<T> = {
+  items: T[]
+  page: number
+  pageSize: number
+  total: number
+}
+
+export type TransactionQuery = {
+  search?: string
+  category?: Category
+  from?: string
+  to?: string
+  sortBy?: "date" | "amount"
+  order?: "asc" | "desc"
+  page?: number
+  pageSize?: number
+}
+
+// "totals" covers every matching transaction, not only this page.
+export type TransactionPage = Page<Transaction> & {
+  totals: { spending: number; income: number; largestSpending: number }
+}
+
+export type CategoryTotal = { category: SpendingCategory; total: number }
+
+export type Summary = {
+  thisMonth: number
+  lastMonth: number
+  incomeThisMonth: number
+  byCategory: CategoryTotal[]
+  byCategoryLastMonth: CategoryTotal[]
+  monthly: { month: string; total: number }[] // oldest first, "2026-12"
+  recent: Transaction[]
+}
+
+export type GmailConnection = {
+  status: "NOT_CONNECTED" | "CONNECTED" | "NEEDS_RECONNECT"
+  email: string | null
+  connectedAt: string | null
+  lastSyncedAt: string | null
+}
+
+export type GmailSync = {
+  id: string
+  status: "RUNNING" | "COMPLETED" | "FAILED"
+  startedAt: string
+  finishedAt: string | null
+  foundCount: number
+  importedCount: number
+  skippedCount: number
+  failedCount: number
+  errorCode: string | null
+}
+
+export type ReceiptStatus =
+  | "PENDING_REVIEW"
+  | "CONFIRMED"
+  | "REJECTED"
+  | "SKIPPED"
+  | "FAILED"
+
+export type ReceiptItem = { name: string; quantity: number; price: number | null }
+
+export type Receipt = {
+  id: string
+  gmailAddress: string
+  sender: string
+  subject: string
+  receivedAt: string
+  merchant: string | null
+  description: string | null
+  amount: number | null // in "currency"
+  currency: string | null
+  amountIdr: number | null // only for receipts in another currency
+  date: string | null // "YYYY-MM-DD"
+  category: Category | null
+  transactionRef: string | null
+  paymentMethod: string | null
+  items: ReceiptItem[] | null
+  flags: string[]
+  status: ReceiptStatus
+  skipReason: string | null
+  transactionId: string | null
+  duplicateReceiptId: string | null
+  duplicateTransactionId: string | null
+}
+
+export type ReceiptChanges = {
+  merchant?: string
+  description?: string | null
+  amount?: number
+  currency?: string
+  amountIdr?: number | null
+  date?: string
+  category?: Category
+}

@@ -1,0 +1,159 @@
+"use client"
+
+import { useState } from "react"
+import { Loader2Icon } from "lucide-react"
+import { CategorySelect } from "@/components/category"
+import { Field } from "@/components/field"
+import { Button } from "@/components/ui/button"
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog"
+import { Input } from "@/components/ui/input"
+import { Textarea } from "@/components/ui/textarea"
+import { api, ApiError, errorMessage } from "@/lib/api"
+import { parseRupiah, today } from "@/lib/format"
+import type { Category, Transaction } from "@/lib/types"
+
+// Adds a new transaction, or edits one when "transaction" is given.
+// Show it only while it is open, so every time starts with a clean form.
+export function TransactionFormDialog({
+  transaction,
+  onClose,
+  onSaved,
+}: {
+  transaction?: Transaction
+  onClose: () => void
+  onSaved: () => void
+}) {
+  const [merchant, setMerchant] = useState(transaction?.merchant ?? "")
+  const [amount, setAmount] = useState(transaction ? String(transaction.amount) : "")
+  const [date, setDate] = useState(transaction?.date ?? today())
+  const [category, setCategory] = useState<Category | null>(transaction?.category ?? null)
+  const [description, setDescription] = useState(transaction?.description ?? "")
+  const [errors, setErrors] = useState<Record<string, string>>({})
+  const [isBusy, setIsBusy] = useState(false)
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault()
+    if (isBusy) return
+
+    const rupiah = parseRupiah(amount)
+    if (!merchant.trim() || !rupiah || !date || !category) {
+      setErrors({
+        ...(!merchant.trim() && { merchant: "Please enter a shop or person." }),
+        ...(!rupiah && { amount: "Please enter whole rupiah, for example 35000." }),
+        ...(!date && { date: "Please choose a date." }),
+        ...(!category && { category: "Please choose a category." }),
+      })
+      return
+    }
+
+    setIsBusy(true)
+    setErrors({})
+    try {
+      const input = {
+        merchant: merchant.trim(),
+        description: description.trim() || null,
+        amount: rupiah,
+        date,
+        category,
+      }
+      if (transaction) await api.updateTransaction(transaction.id, input)
+      else await api.createTransaction(input)
+      onSaved()
+    } catch (failure) {
+      setErrors({
+        ...(failure instanceof ApiError && failure.fieldErrors),
+        form: errorMessage(failure),
+      })
+      setIsBusy(false)
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(open) => !open && !isBusy && onClose()}>
+      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-md">
+        <form onSubmit={save} noValidate className="space-y-4">
+          <DialogHeader>
+            <DialogTitle>{transaction ? "Edit transaction" : "Add transaction"}</DialogTitle>
+            <DialogDescription>
+              {transaction?.source === "EMAIL"
+                ? "This transaction came from an email receipt."
+                : "Amounts are in rupiah."}
+            </DialogDescription>
+          </DialogHeader>
+
+          <Field id="merchant" label="Shop or person" error={errors.merchant}>
+            {(props) => (
+              <Input
+                {...props}
+                value={merchant}
+                maxLength={200}
+                autoComplete="off"
+                onChange={(event) => setMerchant(event.target.value)}
+              />
+            )}
+          </Field>
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field id="amount" label="Amount (Rp)" error={errors.amount}>
+              {(props) => (
+                <Input
+                  {...props}
+                  value={amount}
+                  inputMode="numeric"
+                  autoComplete="off"
+                  placeholder="35000"
+                  onChange={(event) => setAmount(event.target.value)}
+                />
+              )}
+            </Field>
+            <Field id="date" label="Date" error={errors.date}>
+              {(props) => (
+                <Input
+                  {...props}
+                  type="date"
+                  min="1900-01-01"
+                  value={date}
+                  onChange={(event) => setDate(event.target.value)}
+                />
+              )}
+            </Field>
+          </div>
+          <Field id="category" label="Category" error={errors.category}>
+            {(props) => <CategorySelect {...props} value={category} onChange={setCategory} />}
+          </Field>
+          <Field id="description" label="Description" isOptional error={errors.description}>
+            {(props) => (
+              <Textarea
+                {...props}
+                value={description}
+                maxLength={1000}
+                onChange={(event) => setDescription(event.target.value)}
+              />
+            )}
+          </Field>
+
+          {errors.form && (
+            <p role="alert" className="text-sm text-destructive">
+              {errors.form}
+            </p>
+          )}
+          <DialogFooter>
+            <Button type="button" variant="outline" disabled={isBusy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={isBusy}>
+              {isBusy && <Loader2Icon aria-hidden className="animate-spin" />}
+              {transaction ? "Save changes" : "Add transaction"}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}

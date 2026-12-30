@@ -53,6 +53,8 @@ const listSchema = z
     search: text(200).optional(),
     sortBy: z.enum(["date", "amount"]).default("date"),
     order: z.enum(["asc", "desc"]).default("desc"),
+    page: z.coerce.number().int().min(1).max(100_000).default(1),
+    pageSize: z.coerce.number().int().min(1).max(100).default(20),
   })
   .refine((query) => !query.from || !query.to || query.from <= query.to, {
     path: ["from"],

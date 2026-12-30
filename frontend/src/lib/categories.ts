@@ -1,0 +1,22 @@
+import type { Category } from "@/lib/types"
+
+// Money that comes in or only moves between your own accounts gets a neutral color.
+export const CATEGORIES: Record<Category, { label: string; color: string }> = {
+  FOOD_BEVERAGE: { label: "Food & Drinks", color: "var(--category-food)" },
+  TRANSPORTATION: { label: "Transportation", color: "var(--category-transport)" },
+  SHOPPING: { label: "Shopping", color: "var(--category-shopping)" },
+  ENTERTAINMENT: { label: "Entertainment", color: "var(--category-entertainment)" },
+  BILLS_UTILITIES: { label: "Bills & Utilities", color: "var(--category-bills)" },
+  HEALTHCARE: { label: "Healthcare", color: "var(--category-health)" },
+  EDUCATION: { label: "Education", color: "var(--category-education)" },
+  TRAVEL: { label: "Travel", color: "var(--category-travel)" },
+  OTHER: { label: "Other", color: "var(--category-other)" },
+  INCOME: { label: "Income", color: "var(--muted-foreground)" },
+  TOP_UP: { label: "Top-up", color: "var(--muted-foreground)" },
+  TRANSFER: { label: "Transfer", color: "var(--muted-foreground)" },
+}
+
+export const CATEGORY_OPTIONS = (Object.keys(CATEGORIES) as Category[]).map((value) => ({
+  value,
+  label: CATEGORIES[value].label,
+}))
