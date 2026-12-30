@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Outflow test sign-in</title>
+    <script src="https://accounts.google.com/gsi/client" async></script>
+    <style>
+      body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+      textarea { width: 100%; height: 120px; box-sizing: border-box; font-family: monospace; }
+    </style>
+  </head>
+  <body>
+    <h1>Outflow test sign-in</h1>
+    <p>For development only. Sign in to get a JWT for testing the API.</p>
+
+    <div id="g_id_onload" data-client_id="GOOGLE_CLIENT_ID_HERE" data-callback="onGoogleSignIn" data-auto_prompt="false"></div>
+    <div class="g_id_signin"></div>
+
+    <p id="status" role="status"></p>
+    <label for="token">Your JWT</label>
+    <textarea id="token" readonly></textarea>
+    <button id="copy" type="button" disabled>Copy JWT</button>
+
+    <script>
+      const status = document.getElementById("status");
+      const token = document.getElementById("token");
+      const copy = document.getElementById("copy");
+
+      // Google calls this function after a successful sign-in.
+      async function onGoogleSignIn(googleResponse) {
+        status.textContent = "Signing in...";
+        try {
+          const response = await fetch("/api/auth/google", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ idToken: googleResponse.credential }),
+          });
+          const body = await response.json();
+          if (!response.ok) throw new Error(body.error.message);
+          token.value = body.data.token;
+          copy.disabled = false;
+          status.textContent = "Signed in as " + body.data.user.name;
+        } catch (error) {
+          status.textContent = "Sign-in failed: " + error.message;
+        }
+      }
+
+      copy.addEventListener("click", async () => {
+        await navigator.clipboard.writeText(token.value);
+        status.textContent = "JWT copied.";
+      });
+    </script>
+  </body>
+</html>

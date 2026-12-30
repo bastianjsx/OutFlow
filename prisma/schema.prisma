@@ -1,0 +1,53 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+// The connection address is set in prisma.config.ts (commands) and src/config/db.ts (app).
+datasource db {
+  provider = "postgresql"
+}
+
+enum Category {
+  FOOD_BEVERAGE
+  TRANSPORTATION
+  SHOPPING
+  ENTERTAINMENT
+  BILLS_UTILITIES
+  HEALTHCARE
+  EDUCATION
+  TRAVEL
+  OTHER
+}
+
+enum Source {
+  MANUAL
+  EMAIL
+}
+
+model User {
+  id           String        @id @default(uuid())
+  googleId     String        @unique
+  email        String        @unique
+  name         String
+  picture      String?
+  createdAt    DateTime      @default(now())
+  updatedAt    DateTime      @updatedAt
+  transactions Transaction[]
+}
+
+model Transaction {
+  id          String   @id @default(uuid())
+  userId      String
+  merchant    String
+  description String?
+  amount      Int // whole rupiah, always greater than 0
+  date        DateTime @db.Date // calendar date, no time
+  category    Category
+  source      Source   @default(MANUAL)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, date])
+}

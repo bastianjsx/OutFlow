@@ -1,0 +1,148 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, it } from "vitest";
+import { db } from "../src/config/db.js";
+import { api, createUser } from "./helpers.js";
+
+const coffee = {
+  merchant: "Kopi Kenangan",
+  amount: 25000,
+  date: "2026-12-30",
+  category: "FOOD_BEVERAGE",
+};
+
+describe("create, read, update, delete", () => {
+  it("works from start to end", async () => {
+    const { auth } = await createUser();
+
+    const created = await api.post("/api/transactions").set(auth).send(coffee);
+    expect(created.status).toBe(201);
+    expect(created.body.data).toMatchObject({ ...coffee, description: null, source: "MANUAL" });
+    expect(created.body.data).not.toHaveProperty("userId");
+    const path = `/api/transactions/${created.body.data.id}`;
+
+    const read = await api.get(path).set(auth);
+    expect(read.status).toBe(200);
+    expect(read.body.data).toEqual(created.body.data);
+
+    const updated = await api.patch(path).set(auth).send({ amount: 30000, date: "2026-12-29" });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data).toMatchObject({ ...coffee, amount: 30000, date: "2026-12-29" });
+
+    const deleted = await api.delete(path).set(auth);
+    expect(deleted.status).toBe(204);
+    expect((await api.get(path).set(auth)).status).toBe(404);
+    expect((await api.patch(path).set(auth).send({ amount: 1 })).status).toBe(404);
+    expect((await api.delete(path).set(auth)).status).toBe(404);
+  });
+
+  it("PATCH keeps the description unless it is sent, and can clear it", async () => {
+    const { auth } = await createUser();
+    const { body } = await api
+      .post("/api/transactions")
+      .set(auth)
+      .send({ ...coffee, description: "Latte" });
+    const path = `/api/transactions/${body.data.id}`;
+
+    const other = await api.patch(path).set(auth).send({ amount: 1 });
+    expect(other.body.data.description).toBe("Latte");
+    const cleared = await api.patch(path).set(auth).send({ description: "" });
+    expect(cleared.body.data.description).toBeNull();
+  });
+});
+
+it("User A cannot read, change, or delete User B's transactions", async () => {
+  const a = await createUser();
+  const b = await createUser();
+  const { body } = await api.post("/api/transactions").set(b.auth).send(coffee);
+  const path = `/api/transactions/${body.data.id}`;
+
+  expect((await api.get(path).set(a.auth)).status).toBe(404);
+  expect((await api.patch(path).set(a.auth).send({ amount: 1 })).status).toBe(404);
+  expect((await api.delete(path).set(a.auth)).status).toBe(404);
+  expect((await api.get("/api/transactions").set(a.auth)).body.data).toEqual([]);
+  expect((await api.get("/api/transactions?search=kopi").set(a.auth)).body.data).toEqual([]);
+
+  // B's transaction is still there and unchanged.
+  expect((await api.get(path).set(b.auth)).body.data).toEqual(body.data);
+});
+
+describe("bad input returns 400", () => {
+  const badBodies: [string, object][] = [
+    ["empty body", {}],
+    ["empty merchant", { ...coffee, merchant: "   " }],
+    ["null character", { ...coffee, merchant: "a\0b" }],
+    ["zero amount", { ...coffee, amount: 0 }],
+    ["negative amount", { ...coffee, amount: -5 }],
+    ["decimal amount", { ...coffee, amount: 10.5 }],
+    ["text amount", { ...coffee, amount: "25000" }],
+    ["too large amount", { ...coffee, amount: 2_147_483_648 }],
+    ["date that does not exist", { ...coffee, date: "2026-02-30" }],
+    ["date with time", { ...coffee, date: "2026-12-30T10:00:00Z" }],
+    ["year zero", { ...coffee, date: "0000-01-01" }],
+    ["unknown category", { ...coffee, category: "FOOD" }],
+    ["source from client", { ...coffee, source: "EMAIL" }],
+    ["userId from client", { ...coffee, userId: randomUUID() }],
+  ];
+
+  it.each(badBodies)("create and update: %s", async (_name, body) => {
+    const { user, auth } = await createUser();
+    const res = await api.post("/api/transactions").set(auth).send(body);
+    expect(res.status).toBe(400);
+    expect(res.body.error.details.length).toBeGreaterThan(0);
+    expect(await db.transaction.count({ where: { userId: user.id } })).toBe(0);
+
+    const patch = await api.patch(`/api/transactions/${randomUUID()}`).set(auth).send(body);
+    expect(patch.status).toBe(400);
+  });
+
+  it.each([
+    "category=FOOD",
+    "from=yesterday",
+    "to=2026-13-01",
+    "from=2026-02-01&to=2026-01-01",
+    "sortBy=merchant",
+    "order=up",
+    "unknown=1",
+  ])("list: ?%s", async (query) => {
+    const { auth } = await createUser();
+    expect((await api.get(`/api/transactions?${query}`).set(auth)).status).toBe(400);
+  });
+});
+
+it("returns 404 for an ID that is not a UUID", async () => {
+  const { auth } = await createUser();
+  expect((await api.get("/api/transactions/abc%00").set(auth)).status).toBe(404);
+});
+
+describe("list filters and sorting", async () => {
+  const { auth } = await createUser();
+  const row = (merchant: string, amount: number, date: string, category: string, description?: string) =>
+    api
+      .post("/api/transactions")
+      .set(auth)
+      .send({ merchant, amount, date, category, description })
+      .expect(201);
+
+  await row("Gojek", 15000, "2026-01-01", "TRANSPORTATION");
+  await row("Warung", 40000, "2026-01-15", "FOOD_BEVERAGE", "Lunch with GOJEK friends");
+  await row("Kopi", 25000, "2026-01-31", "FOOD_BEVERAGE", "50% off");
+  await row("Tokopedia", 90000, "2026-02-01", "SHOPPING");
+
+  it.each([
+    ["default: newest date first", "", ["Tokopedia", "Kopi", "Warung", "Gojek"]],
+    ["category", "category=FOOD_BEVERAGE", ["Kopi", "Warung"]],
+    ["from and to include both days", "from=2026-01-01&to=2026-01-31", ["Kopi", "Warung", "Gojek"]],
+    ["only from", "from=2026-01-31", ["Tokopedia", "Kopi"]],
+    ["only to", "to=2026-01-01", ["Gojek"]],
+    ["category and date", "category=FOOD_BEVERAGE&to=2026-01-20", ["Warung"]],
+    ["search in both fields, any case", "search=gOjEk", ["Warung", "Gojek"]],
+    ["search treats % as text", "search=%25", ["Kopi"]],
+    ["search treats _ as text", "search=_", []],
+    ["sort by amount", "sortBy=amount&order=asc", ["Gojek", "Kopi", "Warung", "Tokopedia"]],
+    ["sort by date, oldest first", "order=asc", ["Gojek", "Warung", "Kopi", "Tokopedia"]],
+  ])("%s", async (_name, query, merchants) => {
+    const res = await api.get(`/api/transactions?${query}`).set(auth);
+    expect(res.status).toBe(200);
+    expect(res.body.data.map((t: { merchant: string }) => t.merchant)).toEqual(merchants);
+  });
+});

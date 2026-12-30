@@ -1,0 +1,68 @@
+import { expect, it } from "vitest";
+import type { Category } from "../src/generated/prisma/client.js";
+import { getSummary } from "../src/services/summaryService.js";
+import { createTransaction } from "../src/services/transactionService.js";
+import { api, createUser } from "./helpers.js";
+
+const add = (userId: string, date: string, amount: number, category: Category = "OTHER") =>
+  createTransaction(userId, { merchant: `Shop ${date}`, amount, date, category });
+
+const noon = (date: string) => new Date(`${date}T12:00:00+07:00`);
+
+it("has correct totals when this month is January", async () => {
+  const { user } = await createUser();
+  const { user: other } = await createUser();
+  await add(other.id, "2027-01-10", 999);
+
+  await add(user.id, "2026-07-31", 5000); // older than 6 months
+  await add(user.id, "2026-08-01", 100);
+  await add(user.id, "2026-12-01", 200);
+  await add(user.id, "2026-12-31", 300);
+  await add(user.id, "2027-01-01", 1000, "FOOD_BEVERAGE");
+  await add(user.id, "2027-01-31", 2000, "FOOD_BEVERAGE");
+  await add(user.id, "2027-01-31", 4000, "TRAVEL");
+  await add(user.id, "2027-02-01", 7000); // next month
+
+  const summary = await getSummary(user.id, noon("2027-01-15"));
+
+  expect(summary.thisMonth).toBe(7000);
+  expect(summary.lastMonth).toBe(500);
+  expect(summary.monthly).toEqual([
+    { month: "2026-08", total: 100 },
+    { month: "2026-09", total: 0 },
+    { month: "2026-10", total: 0 },
+    { month: "2026-11", total: 0 },
+    { month: "2026-12", total: 500 },
+    { month: "2027-01", total: 7000 },
+  ]);
+  expect(summary.byCategory).toHaveLength(9);
+  expect(summary.byCategory).toContainEqual({ category: "FOOD_BEVERAGE", total: 3000 });
+  expect(summary.byCategory).toContainEqual({ category: "TRAVEL", total: 4000 });
+  expect(summary.byCategory).toContainEqual({ category: "OTHER", total: 0 });
+  expect(summary.recent.map((t) => t.amount)).toEqual([7000, 4000, 2000, 1000, 300]);
+});
+
+it("uses Jakarta time to decide the month", async () => {
+  const { user } = await createUser();
+  await add(user.id, "2026-12-31", 1);
+  await add(user.id, "2027-01-01", 2);
+
+  // Midnight in Jakarta is 17:00 UTC on the day before.
+  expect((await getSummary(user.id, new Date("2026-12-31T16:59:59Z"))).thisMonth).toBe(1);
+  expect((await getSummary(user.id, new Date("2026-12-31T17:00:00Z"))).thisMonth).toBe(2);
+});
+
+it("adds up totals larger than one transaction can be", async () => {
+  const { user } = await createUser();
+  await add(user.id, "2026-12-01", 2_147_483_647);
+  await add(user.id, "2026-12-01", 2_147_483_647);
+  expect((await getSummary(user.id, noon("2026-12-15"))).thisMonth).toBe(4_294_967_294);
+});
+
+it("the endpoint returns zeros for a new user", async () => {
+  const { auth } = await createUser();
+  const res = await api.get("/api/summary").set(auth);
+  expect(res.status).toBe(200);
+  expect(res.body.data).toMatchObject({ thisMonth: 0, lastMonth: 0, recent: [] });
+  expect(res.body.data.monthly).toHaveLength(6);
+});
