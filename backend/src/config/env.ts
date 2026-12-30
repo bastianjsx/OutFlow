@@ -21,7 +21,11 @@ const envSchema = z.object({
   GMAIL_SYNC_MAX_MESSAGES: z.coerce.number().int().min(1).max(2000).default(200),
 });
 
-const result = envSchema.safeParse(process.env);
+// Pasted values often have an invisible space or line break at the end.
+const trimmed = Object.fromEntries(
+  Object.entries(process.env).map(([name, value]) => [name, value?.trim()]),
+);
+const result = envSchema.safeParse(trimmed);
 
 if (!result.success) {
   console.error("Cannot start: problem with environment variables. Check your .env file.");
