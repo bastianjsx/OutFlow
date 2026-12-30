@@ -42,6 +42,27 @@ export async function startSync(userId: string) {
   return toSyncResponse(sync);
 }
 
+// For the daily automatic sync. Returns how many syncs were started.
+export async function startAllSyncs() {
+  const connections = await db.gmailConnection.findMany({
+    where: { status: "CONNECTED" },
+    select: { userId: true },
+  });
+  let started = 0;
+  for (const { userId } of connections) {
+    try {
+      await startSync(userId);
+      started++;
+    } catch (error) {
+      // AppError: already running or just disconnected. One problem must not stop the others.
+      if (!(error instanceof AppError)) {
+        console.error("Automatic sync did not start:", error instanceof Error ? error.name : "");
+      }
+    }
+  }
+  return started;
+}
+
 export async function getLatestSync(userId: string) {
   await failOldSyncs(userId);
   const sync = await db.gmailSync.findFirst({ where: { userId }, orderBy: { startedAt: "desc" } });

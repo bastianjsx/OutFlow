@@ -3,6 +3,7 @@ import express from "express";
 import { env } from "./config/env.js";
 import { errorHandler, notFound } from "./middleware/errorHandler.js";
 import { authRouter } from "./routes/auth.js";
+import { cronRouter } from "./routes/cron.js";
 import { gmailRouter } from "./routes/gmail.js";
 import { summaryRouter } from "./routes/summary.js";
 import { transactionsRouter } from "./routes/transactions.js";
@@ -25,6 +26,7 @@ app.use("/api/auth", authRouter);
 app.use("/api/transactions", transactionsRouter);
 app.use("/api/summary", summaryRouter);
 app.use("/api/gmail", gmailRouter);
+app.use("/api/cron", cronRouter);
 
 // These two must stay last.
 app.use(notFound);

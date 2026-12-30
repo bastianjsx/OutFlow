@@ -17,6 +17,9 @@ const envSchema = z.object({
   GMAIL_TOKEN_KEY: z.string().regex(/^[0-9a-f]{64}$/i, "must be 64 hexadecimal characters"),
   GMAIL_SYNC_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
   GMAIL_SYNC_MAX_MESSAGES: z.coerce.number().int().min(1).max(2000).default(200),
+
+  // Allows the daily automatic sync. Empty: no automatic sync.
+  CRON_SECRET: z.union([z.literal(""), z.string().min(32, "must be at least 32 characters")]).default(""),
 });
 
 // Pasted values often have an invisible space or line break at the end.

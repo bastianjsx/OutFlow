@@ -346,3 +346,27 @@ it("a failing Gmail search ends the sync safely", async () => {
   google.intercept = async (path) => (path.endsWith("/messages") ? apiError(403, "accessNotConfigured") : undefined);
   expect(await sync(auth)).toMatchObject({ status: "FAILED", errorCode: "GMAIL_API_DISABLED" });
 });
+
+it("the daily sync needs the secret and syncs every connected user", async () => {
+  await db.gmailConnection.deleteMany(); // users of the other tests
+  const users = [await connectedUser(), await connectedUser()];
+  const expired = await connectedUser();
+  await db.gmailConnection.update({ where: { userId: expired.user.id }, data: { status: "NEEDS_RECONNECT" } });
+  google.messages = [coffee()];
+
+  await api.get("/api/cron/sync").expect(401);
+  await api.get("/api/cron/sync").set("Authorization", "Bearer wrong").expect(401);
+  await api.get("/api/cron/sync").set(users[0].auth).expect(401); // a user token is not enough
+  expect(google.requests).toHaveLength(0);
+
+  const secret = { Authorization: `Bearer ${process.env.CRON_SECRET}` };
+  const res = await api.get("/api/cron/sync").set(secret).expect(202);
+  expect(res.body.data).toEqual({ started: 2 });
+  for (const { auth } of users) {
+    await vi.waitFor(async () =>
+      expect((await api.get("/api/gmail/sync-status").set(auth)).body.data.status).toBe("COMPLETED"),
+    );
+    expect((await list(auth, "?status=PENDING_REVIEW")).total).toBe(1);
+  }
+  expect((await api.get("/api/gmail/sync-status").set(expired.auth)).body.data).toBeNull();
+});

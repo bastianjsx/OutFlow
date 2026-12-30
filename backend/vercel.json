@@ -3,5 +3,6 @@
   "framework": "express",
   "buildCommand": "npm run build && npm run db:deploy",
   "outputDirectory": "dist",
-  "regions": ["sin1"]
+  "regions": ["sin1"],
+  "crons": [{ "path": "/api/cron/sync", "schedule": "0 22 * * *" }]
 }

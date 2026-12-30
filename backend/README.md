@@ -119,6 +119,8 @@ On the website, open **Settings**, then **Email Integration**. Click **Connect G
 
 A sync reads fewer than 100 emails per minute because of Google's limit, so 200 emails take a little more than 2 minutes.
 
+**Automatic sync:** on Vercel, a cron job (`vercel.json`) starts a sync for every connected user once a day, between 05:00 and 06:00 in Jakarta. It only works when `CRON_SECRET` is set. New receipts still wait for your review.
+
 ## Endpoints
 
 Every endpoint except the two sign-ins and the Gmail callback needs the header `Authorization: Bearer <token>`.
@@ -140,6 +142,7 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 | DELETE | `/api/gmail/disconnect` | Remove Gmail access |
 | POST | `/api/gmail/sync` | Start a sync. Returns 202 |
 | GET | `/api/gmail/sync-status` | The latest sync, or `null` |
+| GET | `/api/cron/sync` | Daily automatic sync. Needs `Authorization: Bearer <CRON_SECRET>` instead of a user token |
 | GET | `/api/gmail/receipts` | List receipts: `status`, `page`, `pageSize` (at most 100) |
 | GET | `/api/gmail/receipts/:id` | Get one receipt |
 | PATCH | `/api/gmail/receipts/:id` | Correct a receipt before confirming |

@@ -26,6 +26,7 @@ const testEnv = {
   GMAIL_TOKEN_KEY: "ab".repeat(32),
   GMAIL_SYNC_DAYS: "90",
   GMAIL_SYNC_MAX_MESSAGES: "200",
+  CRON_SECRET: "only-for-tests-only-for-tests-only-for-tests",
 };
 Object.assign(process.env, testEnv);
 
