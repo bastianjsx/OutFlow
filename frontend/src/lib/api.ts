@@ -94,6 +94,7 @@ async function request<T>(method: string, path: string, options: RequestOptions 
 export const api = {
   signIn: (idToken: string) =>
     request<{ token: string; user: User }>("POST", "/api/auth/google", { body: { idToken } }),
+  signInToDemo: () => request<{ token: string; user: User }>("POST", "/api/auth/demo"),
   getMe: () => request<User>("GET", "/api/auth/me"),
 
   getSummary: () => request<Summary>("GET", "/api/summary"),

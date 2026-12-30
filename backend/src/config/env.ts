@@ -2,8 +2,6 @@ import "dotenv/config";
 import { z } from "zod";
 
 const envSchema = z.object({
-  // Defaults to production, so the demo script does not run on a real server.
-  NODE_ENV: z.enum(["development", "test", "production"]).default("production"),
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   DATABASE_URL: z.string().min(1, "is required"),
   JWT_SECRET: z.string().min(32, "must be at least 32 characters"),

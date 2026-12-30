@@ -4,6 +4,7 @@ import { env } from "../config/env.js";
 import { ReceiptStatus } from "../generated/prisma/enums.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { currentUser, requireAuth } from "../middleware/requireAuth.js";
+import { isDemoUser } from "../services/demoService.js";
 import {
   disconnect,
   finishConnection,
@@ -65,6 +66,9 @@ function readCookie(header = "") {
 gmailRouter.use(requireAuth);
 
 gmailRouter.get("/connect", async (_req, res) => {
+  if (isDemoUser(currentUser(res))) {
+    throw new AppError(403, "Gmail cannot be connected in the demo. Sign in with Google to use it");
+  }
   const { url, browserValue } = await startConnection(currentUser(res).id);
   res.cookie(COOKIE_NAME, browserValue, { ...cookieOptions, maxAge: STATE_LIFETIME_MS });
   res.json({ data: { url } });

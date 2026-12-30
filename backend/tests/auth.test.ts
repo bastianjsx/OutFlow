@@ -61,6 +61,45 @@ describe("Google sign-in", () => {
   });
 });
 
+describe("demo sign-in", () => {
+  const demo = async () => {
+    const { body } = await api.post("/api/auth/demo").expect(200);
+    return { id: body.data.user.id as string, auth: { Authorization: `Bearer ${body.data.token}` } };
+  };
+
+  it("gives every visitor separate made-up data", async () => {
+    const [first, second] = [await demo(), await demo()];
+    expect(first.id).not.toBe(second.id);
+
+    const list = async (auth: typeof first.auth) =>
+      (await api.get("/api/transactions").set(auth).expect(200)).body.data;
+    const { items, total } = await list(first.auth);
+    expect(total).toBeGreaterThan(100);
+    await api.delete(`/api/transactions/${items[0].id}`).set(second.auth).expect(404);
+    await api.delete(`/api/transactions/${items[0].id}`).set(first.auth).expect(204);
+    expect((await list(second.auth)).total).toBe(total);
+
+    const receipts = await api.get("/api/gmail/receipts").set(first.auth).expect(200);
+    expect(receipts.body.data.total).toBeGreaterThan(0);
+    await api.get("/api/gmail/connect").set(first.auth).expect(403);
+  });
+
+  it("deletes demo users after a day, never real users, and has a limit", async () => {
+    const { user } = await createUser();
+    const old = await demo();
+    const twoDaysAgo = new Date(Date.now() - 2 * 86_400_000);
+    await db.user.updateMany({ where: { id: { in: [user.id, old.id] } }, data: { createdAt: twoDaysAgo } });
+    await demo();
+    expect(await db.user.count({ where: { id: old.id } })).toBe(0);
+    expect(await db.user.count({ where: { id: user.id } })).toBe(1);
+
+    const many = Array.from({ length: 100 }, (_, i) => ({ googleId: `demo-${i}`, email: `d${i}@x.example`, name: "D" }));
+    await db.user.createMany({ data: many });
+    await api.post("/api/auth/demo").expect(429);
+    await db.user.deleteMany({ where: { googleId: { startsWith: "demo-" } } });
+  });
+});
+
 describe("protected endpoints", () => {
   const endpoints = [
     ["get", "/api/auth/me"],

@@ -4,7 +4,7 @@ import { ZodError } from "zod";
 // Throw this anywhere to send a specific error to the client.
 export class AppError extends Error {
   constructor(
-    public status: 400 | 401 | 404 | 409,
+    public status: 400 | 401 | 403 | 404 | 409 | 429,
     message: string,
   ) {
     super(message);

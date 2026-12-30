@@ -1,11 +1,13 @@
-// Creates a demo user with made-up transactions and receipts: npm run db:demo
-// Run it again to start fresh. It only deletes and creates the demo user, never other users.
-import { db } from "../src/config/db.js";
-import { env } from "../src/config/env.js";
-import type { Category, Prisma } from "../src/generated/prisma/client.js";
-import { createToken } from "../src/services/authService.js";
+// "Try the demo": every visitor gets an own temporary user with made-up data.
+import { randomUUID } from "node:crypto";
+import { db } from "../config/db.js";
+import type { Category, Prisma, User } from "../generated/prisma/client.js";
+import { AppError } from "../middleware/errorHandler.js";
+import { createToken, toUserResponse } from "./authService.js";
 
-const DEMO_GOOGLE_ID = "demo-user"; // real Google IDs are numbers, so this is never a real person
+const DEMO_PREFIX = "demo-"; // real Google IDs are numbers, so this is never a real person
+const DEMO_LIFETIME_MS = 86_400_000; // one day
+const MAX_DEMO_USERS = 100; // keeps a stranger from filling the database
 const MONTHS = 6;
 
 type Row = [day: number, merchant: string, amount: number, category: Category, description?: string];
@@ -49,17 +51,24 @@ const SPECIAL: [number, Row][] = [
   [0, [19, "Rina Wijaya", 150_000, "OTHER", "Birthday gift"]],
 ];
 
-const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
-const [year, month] = today.split("-").map(Number);
-const dateOf = (monthsAgo: number, day: number) => new Date(Date.UTC(year, month - 1 - monthsAgo, day));
-const daysAgo = (days: number) => new Date(new Date(today).getTime() - days * 86_400_000);
+// Calculated for every demo, because the server can run for many days.
+function createCalendar() {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Jakarta" }).format(new Date());
+  const [year, month] = today.split("-").map(Number);
+  return {
+    today: new Date(today),
+    dateOf: (monthsAgo: number, day: number) => new Date(Date.UTC(year, month - 1 - monthsAgo, day)),
+    daysAgo: (days: number) => new Date(new Date(today).getTime() - days * 86_400_000),
+  };
+}
+type Calendar = ReturnType<typeof createCalendar>;
 
-function makeTransactions(userId: string) {
+function makeTransactions(userId: string, { today, dateOf }: Calendar) {
   const rows: Prisma.TransactionCreateManyInput[] = [];
   for (let monthsAgo = 0; monthsAgo < MONTHS; monthsAgo++) {
     const add = ([day, merchant, amount, category, description]: Row, index = 0) => {
       const date = dateOf(monthsAgo, day);
-      if (date > new Date(today)) return; // nothing in the future
+      if (date > today) return; // nothing in the future
       rows.push({ userId, merchant, amount, category, description, date, source: index % 4 === 1 ? "EMAIL" : "MANUAL" });
     };
     FIXED.forEach((row) => add(row));
@@ -79,7 +88,11 @@ type ReceiptData = Omit<
   "userId" | "gmailAddress" | "gmailMessageId" | "receivedAt"
 >;
 
-function makeReceipts(duplicateTransactionId: string, confirmedTransactionId: string): [number, ReceiptData][] {
+function makeReceipts(
+  duplicateTransactionId: string,
+  confirmedTransactionId: string,
+  { daysAgo }: Calendar,
+): [number, ReceiptData][] {
   const base = { currency: "IDR", category: "FOOD_BEVERAGE" as Category };
   return [
     // Everything found: ready to confirm.
@@ -98,14 +111,28 @@ function makeReceipts(duplicateTransactionId: string, confirmedTransactionId: st
   ];
 }
 
-async function createDemoData() {
-  // All or nothing: if something fails, the old demo user stays as it was.
+export const isDemoUser = (user: User) => user.googleId.startsWith(DEMO_PREFIX);
+
+export async function signInToDemo() {
+  const isDemo = { googleId: { startsWith: DEMO_PREFIX } };
+  const oldest = new Date(Date.now() - DEMO_LIFETIME_MS);
+  await db.user.deleteMany({ where: { ...isDemo, createdAt: { lt: oldest } } }); // also deletes their data
+  if ((await db.user.count({ where: isDemo })) >= MAX_DEMO_USERS) {
+    throw new AppError(429, "The demo is very busy today. Please try again later");
+  }
+  const user = await createDemoUser();
+  return { token: createToken(user.id), user: toUserResponse(user) };
+}
+
+async function createDemoUser() {
+  const calendar = createCalendar();
+  const { daysAgo } = calendar;
+  const googleId = DEMO_PREFIX + randomUUID().slice(0, 8);
   return db.$transaction(async (tx) => {
-    await tx.user.deleteMany({ where: { googleId: DEMO_GOOGLE_ID } }); // also deletes its data
     const user = await tx.user.create({
-      data: { googleId: DEMO_GOOGLE_ID, email: "demo@outflow.example", name: "Demo User" },
+      data: { googleId, email: `${googleId}@outflow.example`, name: "Demo User" },
     });
-    await tx.transaction.createMany({ data: makeTransactions(user.id) });
+    await tx.transaction.createMany({ data: makeTransactions(user.id, calendar) });
     const duplicate = await tx.transaction.create({
       data: { userId: user.id, merchant: "Kopi Demo", amount: 42_000, date: daysAgo(2), category: "FOOD_BEVERAGE" },
     });
@@ -113,7 +140,7 @@ async function createDemoData() {
       data: { userId: user.id, merchant: "Toko Buku Demo", amount: 96_000, date: daysAgo(9), category: "EDUCATION", source: "EMAIL" },
     });
     await tx.importedReceipt.createMany({
-      data: makeReceipts(duplicate.id, confirmed.id).map(([days, receipt], index) => ({
+      data: makeReceipts(duplicate.id, confirmed.id, calendar).map(([days, receipt], index) => ({
         ...receipt,
         userId: user.id,
         gmailAddress: "demo@outflow.example",
@@ -124,21 +151,3 @@ async function createDemoData() {
     return user;
   });
 }
-
-if (env.NODE_ENV === "production") {
-  console.error("Stopped: demo data is only for development.");
-  process.exit(1);
-}
-
-const user = await createDemoData();
-const where = { userId: user.id };
-console.log(`Demo user ready: ${await db.transaction.count({ where })} transactions, ${await db.importedReceipt.count({ where })} receipts.
-
-To open it:
-1. Open ${env.FRONTEND_URL} in a private (Incognito) window.
-2. Press F12 and open "Console". If the browser asks, type: allow pasting
-3. Paste this line and press Enter. It works for 7 days:
-
-localStorage.setItem("outflow-token", "${createToken(user.id)}"); location.href = "/dashboard"
-`);
-await db.$disconnect();
