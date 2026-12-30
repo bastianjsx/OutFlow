@@ -14,9 +14,11 @@ import type {
   User,
 } from "@/lib/types"
 
-// The only file that talks to the backend.
-const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:3000"
-const TIMEOUT_MS = 30_000
+// The only file that talks to the backend. next.config.ts passes "/api" on to it.
+// Long, because a free server that is asleep needs about a minute to start.
+const TIMEOUT_MS = 90_000
+
+const UNREACHABLE = "We cannot reach the server. Check that it is running and try again."
 
 type FieldError = { field: string; message: string }
 
@@ -46,7 +48,7 @@ type RequestOptions = {
 }
 
 async function request<T>(method: string, path: string, options: RequestOptions = {}): Promise<T> {
-  const url = new URL(path, API_URL)
+  const url = new URL(path, window.location.origin)
   for (const [name, value] of Object.entries(options.query ?? {})) {
     if (value !== undefined && value !== "") url.searchParams.set(name, String(value))
   }
@@ -67,7 +69,7 @@ async function request<T>(method: string, path: string, options: RequestOptions 
       signal: AbortSignal.timeout(TIMEOUT_MS),
     })
   } catch {
-    throw new ApiError(0, "We cannot reach the server. Check that it is running and try again.")
+    throw new ApiError(0, UNREACHABLE)
   }
 
   if (response.status === 204) return undefined as T
@@ -76,6 +78,9 @@ async function request<T>(method: string, path: string, options: RequestOptions 
     error?: { message?: string; details?: FieldError[] }
   } | null
   if (response.ok && body && "data" in body) return body.data as T
+
+  // The backend always answers with JSON, so this error comes from the server in front of it.
+  if (response.status >= 500 && !body) throw new ApiError(0, UNREACHABLE)
 
   // Sign out, but only if nobody signed in again while we were waiting.
   if (response.status === 401 && token && token === getToken()) clearToken("expired")

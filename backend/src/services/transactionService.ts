@@ -5,7 +5,7 @@ import { AppError } from "../middleware/errorHandler.js";
 // Money that comes in or only moves between your own accounts is not spending.
 export const NOT_SPENDING: Category[] = ["INCOME", "TOP_UP", "TRANSFER"];
 
-export type TransactionInput = {
+type TransactionInput = {
   merchant: string;
   description?: string | null;
   amount: number;
@@ -13,7 +13,7 @@ export type TransactionInput = {
   category: Category;
 };
 
-export type TransactionFilters = {
+type TransactionFilters = {
   category?: Category;
   from?: string;
   to?: string;

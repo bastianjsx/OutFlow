@@ -12,7 +12,7 @@ import { createTransaction } from "../transactionService.js";
 import { findDuplicate } from "./duplicates.js";
 import type { ReviewFlag } from "./receiptTypes.js";
 
-export type ReceiptChanges = {
+type ReceiptChanges = {
   merchant?: string;
   description?: string | null;
   amount?: number;

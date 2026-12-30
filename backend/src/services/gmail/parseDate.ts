@@ -12,7 +12,7 @@ const MONTH_FIRST = new RegExp(String.raw`\b${MONTH} (\d{1,2})(?:st|nd|rd|th)?,?
 const NUMERIC = /(?<![\d/.-])(\d{1,2})([/.-])(\d{1,2})\2(\d{4}|\d{2})(?![\d/-]|\.\d)/g; // 30/12/2026
 
 // "readings" has two dates when we cannot know which number is the month, as in 03/04/2026.
-export type FoundDate = { readings: string[] };
+type FoundDate = { readings: string[] };
 
 export function findDates(text: string, isDayFirst: boolean): FoundDate[] {
   const found: FoundDate[] = [];

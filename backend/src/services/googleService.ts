@@ -2,7 +2,7 @@ import { OAuth2Client } from "google-auth-library";
 import { env } from "../config/env.js";
 import { AppError } from "../middleware/errorHandler.js";
 
-export type GoogleProfile = {
+type GoogleProfile = {
   googleId: string;
   email: string;
   name: string;

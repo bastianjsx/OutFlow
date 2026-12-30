@@ -1,6 +1,6 @@
 # Outflow frontend
 
-The website for the Outflow expense tracker. Built with Next.js, TypeScript, Tailwind CSS and shadcn/ui. It shows only what the [backend](../README.md) sends.
+The website for the Outflow expense tracker. Built with Next.js, TypeScript, Tailwind CSS and shadcn/ui. It shows only what the [backend](../backend/README.md) sends.
 
 The commands below are for Windows PowerShell. Run them in the `frontend` folder.
 
@@ -18,10 +18,10 @@ Copy-Item .env.example .env.local
 
 | Name | Value |
 |---|---|
-| `NEXT_PUBLIC_API_URL` | Address of the backend, normally `http://localhost:3000` |
+| `BACKEND_URL` | Address of the backend, normally `http://localhost:3000`. The website passes every request for `/api` on to it |
 | `NEXT_PUBLIC_GOOGLE_CLIENT_ID` | The same value as `GOOGLE_CLIENT_ID` in the backend `.env` |
 
-These values are sent to the browser, so never put a secret in this file.
+Values that start with `NEXT_PUBLIC_` are sent to the browser, so never put a secret in them.
 
 4. In the backend `.env`, check these two lines, then restart the backend:
 
@@ -31,7 +31,7 @@ GMAIL_RESULT_URL=http://localhost:5173/settings?tab=email
 ```
 
 5. In Google Cloud, open the client ID for **sign-in** and check that **Authorized JavaScript origins** has `http://localhost` and `http://localhost:5173`.
-6. Start the backend (`npm run dev` in the main folder) and the website (`pnpm dev` here). Open <http://localhost:5173>.
+6. Start the backend (`npm run dev` in the `backend` folder) and the website (`pnpm dev` here). Open <http://localhost:5173>.
 
 After you change `.env.local`, start the website again.
 

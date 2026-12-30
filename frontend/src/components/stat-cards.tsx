@@ -1,7 +1,7 @@
 import type { LucideIcon } from "lucide-react"
 import { cn } from "@/lib/utils"
 
-export type Stat = {
+type Stat = {
   label: string
   value: string
   note?: string

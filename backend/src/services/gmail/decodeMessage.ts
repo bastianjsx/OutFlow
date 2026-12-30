@@ -112,7 +112,8 @@ function parseSender(raw: string) {
 // Keeps table cells apart with a tab and puts each table row on its own line.
 const htmlOptions: HtmlToTextOptions = {
   wordwrap: false,
-  limits: { maxInputLength: 2_000_000, maxDepth: 200 },
+  // Real receipts are much smaller. A bigger limit lets one strange email block the server.
+  limits: { maxInputLength: 500_000, maxDepth: 200 },
   formatters: {
     cell: (element, walk, builder) => {
       walk(element.children, builder);

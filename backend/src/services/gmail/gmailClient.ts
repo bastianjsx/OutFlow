@@ -4,7 +4,7 @@ import { OAuth2Client } from "google-auth-library";
 import { env } from "../../config/env.js";
 import { GMAIL_SCOPE, gmailConfig, googleUrls } from "../../config/gmail.js";
 
-export type GmailErrorCode =
+type GmailErrorCode =
   | "NEEDS_RECONNECT" // access was removed or has expired
   | "GMAIL_API_DISABLED" // the Gmail API is not turned on in Google Cloud
   | "NOT_FOUND"
