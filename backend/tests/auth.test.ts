@@ -74,7 +74,7 @@ describe("demo sign-in", () => {
     const list = async (auth: typeof first.auth) =>
       (await api.get("/api/transactions").set(auth).expect(200)).body.data;
     const { items, total } = await list(first.auth);
-    expect(total).toBeGreaterThan(100);
+    expect(total).toBeGreaterThan(500);
     await api.delete(`/api/transactions/${items[0].id}`).set(second.auth).expect(404);
     await api.delete(`/api/transactions/${items[0].id}`).set(first.auth).expect(204);
     expect((await list(second.auth)).total).toBe(total);

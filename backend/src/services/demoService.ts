@@ -8,7 +8,7 @@ import { createToken, toUserResponse } from "./authService.js";
 const DEMO_PREFIX = "demo-"; // real Google IDs are numbers, so this is never a real person
 const DEMO_LIFETIME_MS = 86_400_000; // one day
 const MAX_DEMO_USERS = 100; // keeps a stranger from filling the database
-const MONTHS = 6;
+const MONTHS = 12;
 
 type Row = [day: number, merchant: string, amount: number, category: Category, description?: string];
 
@@ -39,6 +39,33 @@ const CHANGING: Row[] = [
   [23, "Cinema XXI", 100_000, "ENTERTAINMENT", "Movie tickets"],
   [25, "Apotek K-24", 68_000, "HEALTHCARE", "Vitamins"],
   [27, "Gojek", 24_000, "TRANSPORTATION"],
+  [5, "Telkomsel", 100_000, "BILLS_UTILITIES", "Phone data"],
+  [8, "Laundry Kilat", 45_000, "OTHER", "Weekly laundry"],
+  [10, "Alfamart", 56_500, "SHOPPING", "Toothpaste and tissues"],
+  [13, "Shopee", 135_000, "SHOPPING", "Phone case"],
+  [16, "Superindo", 187_000, "FOOD_BEVERAGE", "Groceries"],
+  [19, "Fotokopi Jaya", 18_500, "EDUCATION", "Print assignment"],
+  [22, "Laundry Kilat", 45_000, "OTHER", "Weekly laundry"],
+  [24, "Pizza Hut", 142_000, "FOOD_BEVERAGE", "Dinner with friends"],
+  [26, "Indomaret", 64_000, "SHOPPING", "Snacks"],
+  [28, "Futsal Center", 40_000, "ENTERTAINMENT", "Share of the field"],
+];
+// Small daily purchases. Which one it is depends on the date, so it looks random but never changes.
+const MEALS: [string, number, string][] = [
+  ["Warung Bu Siti", 22_000, "Lunch"],
+  ["Kantin Kampus", 18_000, "Lunch"],
+  ["Bakso Pak Kumis", 25_000, "Dinner"],
+  ["Nasi Padang Sederhana", 32_000, "Lunch"],
+  ["Kopi Kenangan", 24_000, "Coffee"],
+  ["Ayam Geprek Juara", 27_000, "Dinner"],
+  ["Mie Ayam Mas Joko", 20_000, "Dinner"],
+];
+const RIDES: [string, number, string][] = [
+  ["Gojek", 14_000, "To campus"],
+  ["Grab", 16_000, "Back home"],
+  ["TransJakarta", 3_500, "Bus"],
+  ["KRL Commuter Line", 5_000, "Train"],
+  ["Parkir Kampus", 4_000, "Parking"],
 ];
 // Only once: [months ago, row]
 const SPECIAL: [number, Row][] = [
@@ -47,6 +74,16 @@ const SPECIAL: [number, Row][] = [
   [3, [19, "Uniqlo", 599_000, "SHOPPING", "Jacket"]],
   [2, [24, "Traveloka", 1_240_000, "TRAVEL", "Hotel in Bandung"]],
   [1, [26, "Budi Santoso", 350_000, "INCOME", "Paid back for dinner"]],
+  [11, [14, "Erigo", 289_000, "SHOPPING", "Hoodie"]],
+  [10, [9, "Universitas Demo", 2_500_000, "EDUCATION", "Tuition payment"]],
+  [9, [21, "Freelance Project", 1_500_000, "INCOME", "Logo design"]],
+  [8, [17, "Airbnb", 980_000, "TRAVEL", "Weekend in Malang"]],
+  [7, [12, "RS Harapan", 420_000, "HEALTHCARE", "Checkup"]],
+  [6, [23, "Informa", 375_000, "SHOPPING", "Desk lamp and chair pad"]],
+  [4, [20, "Freelance Project", 2_000_000, "INCOME", "Website for a cafe"]],
+  [3, [8, "Konser Demo", 550_000, "ENTERTAINMENT", "Concert ticket"]],
+  [1, [15, "Eiger", 465_000, "SHOPPING", "Backpack"]],
+  [0, [11, "Freelance Project", 1_250_000, "INCOME", "Poster design"]],
   [0, [6, "KAI Access", 410_000, "TRAVEL", "Train to Yogyakarta"]],
   [0, [19, "Rina Wijaya", 150_000, "OTHER", "Birthday gift"]],
 ];
@@ -78,6 +115,15 @@ function makeTransactions(userId: string, { today, dateOf }: Calendar) {
       const changed = category === "TOP_UP" ? amount : Math.round((amount * change) / 500) * 500;
       add([day, merchant, changed, category, description], index);
     });
+    const daysInMonth = dateOf(monthsAgo - 1, 0).getUTCDate();
+    for (let day = 1; day <= daysInMonth; day++) {
+      const seed = day * 5 + monthsAgo * 3;
+      const [place, price, note] = MEALS[seed % MEALS.length];
+      add([day, place, price + (seed % 4) * 2_500, "FOOD_BEVERAGE", note]);
+      const isWeekend = [0, 6].includes(dateOf(monthsAgo, day).getUTCDay());
+      const [ride, fare, reason] = RIDES[seed % RIDES.length];
+      if (!isWeekend) add([day, ride, fare, "TRANSPORTATION", reason]);
+    }
     SPECIAL.filter(([ago]) => ago === monthsAgo).forEach(([, row]) => add(row));
   }
   return rows;
@@ -104,10 +150,18 @@ function makeReceipts(
     // Missing or unclear details.
     [4, { ...base, sender: "Toko Makmur <kasir@tokomakmur.example>", subject: "Struk belanja Anda", merchant: "Toko Makmur", amount: null, currency: null, date: daysAgo(4), category: "OTHER", flags: ["MISSING_AMOUNT", "MISSING_CURRENCY", "DETAILS_IN_ATTACHMENT", "MERCHANT_FROM_SENDER", "UNCERTAIN_CATEGORY"] }],
     [6, { ...base, sender: "Tiket Demo <info@tiket.example>", subject: "E-ticket and receipt", merchant: "Tiket Demo", amount: 525_000, date: daysAgo(6), category: "TRAVEL", flags: ["AMBIGUOUS_TOTAL", "AMBIGUOUS_DATE"] }],
+    [2, { ...base, sender: "Shopee Demo <no-reply@shopee.example>", subject: "Order confirmation", merchant: "Shopee", amount: 164_000, date: daysAgo(2), category: "SHOPPING", transactionRef: "SP-DEMO-7781", items: [{ name: "USB cable", quantity: 2, price: 32_000 }, { name: "Mouse pad", quantity: 1, price: 100_000 }] }],
+    [5, { ...base, sender: "Spotify Demo <no-reply@spotify.example>", subject: "Your Spotify receipt", merchant: "Spotify", amount: 54_990, date: daysAgo(5), category: "ENTERTAINMENT", description: "Monthly subscription", paymentMethod: "GoPay" }],
+    [5, { ...base, sender: "Figma <billing@figma.example>", subject: "Invoice from Figma", merchant: "Figma", amount: 15, currency: "USD", date: daysAgo(5), category: "EDUCATION", description: "Design tool" }],
+    [7, { ...base, sender: "Apotek Demo <struk@apotek.example>", subject: "Struk pembelian", merchant: "Apotek Demo", amount: 83_500, date: daysAgo(7), category: "HEALTHCARE" }],
+    [8, { ...base, sender: "Listrik Demo <info@listrik.example>", subject: "Bukti pembayaran", merchant: "PLN", amount: 203_000, date: daysAgo(8), category: "BILLS_UTILITIES", flags: ["DATE_FROM_EMAIL"] }],
+    [10, { ...base, sender: "Cinema Demo <tiket@cinema.example>", subject: "Your movie tickets - receipt", merchant: "Cinema XXI", amount: 110_000, date: daysAgo(10), category: "ENTERTAINMENT" }],
+    [11, { ...base, sender: "Kedai Senja <halo@senja.example>", subject: "Receipt", merchant: "Kedai Senja", amount: 47_000, date: daysAgo(11), category: "OTHER", flags: ["UNCERTAIN_CATEGORY"] }],
     // Already reviewed, or skipped.
     [9, { ...base, sender: "Toko Buku Demo <halo@buku.example>", subject: "Your invoice", merchant: "Toko Buku Demo", amount: 96_000, date: daysAgo(9), category: "EDUCATION", status: "CONFIRMED", transactionId: confirmedTransactionId }],
     [12, { ...base, sender: "Promo Shop <promo@shop.example>", subject: "Your order", merchant: "Promo Shop", amount: 199_000, date: daysAgo(12), category: "SHOPPING", status: "REJECTED" }],
     [14, { ...base, sender: "Toko Online <cs@toko.example>", subject: "Your refund is complete", merchant: "Toko Online", amount: 120_000, date: daysAgo(14), category: "SHOPPING", status: "SKIPPED", skipReason: "REFUND" }],
+    [16, { ...base, sender: "Flash Sale <promo@sale.example>", subject: "Your invoice is waiting", merchant: "Flash Sale", amount: 75_000, date: daysAgo(16), category: "SHOPPING", status: "REJECTED" }],
   ];
 }
 
