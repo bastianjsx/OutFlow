@@ -34,6 +34,11 @@ model User {
   createdAt    DateTime      @default(now())
   updatedAt    DateTime      @updatedAt
   transactions Transaction[]
+
+  gmailConnection  GmailConnection?
+  gmailOAuthStates GmailOAuthState[]
+  gmailSyncs       GmailSync[]
+  importedReceipts ImportedReceipt[]
 }
 
 model Transaction {
@@ -49,5 +54,102 @@ model Transaction {
   updatedAt   DateTime @updatedAt
   user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
+  importedReceipt   ImportedReceipt?  @relation("Confirmed")
+  duplicateReceipts ImportedReceipt[] @relation("DuplicateTransaction")
+
   @@index([userId, date])
+}
+
+// ---------- Gmail receipt import ----------
+
+enum GmailStatus {
+  CONNECTED
+  NEEDS_RECONNECT
+}
+
+enum SyncStatus {
+  RUNNING
+  COMPLETED
+  FAILED
+}
+
+enum ReceiptStatus {
+  PENDING_REVIEW
+  CONFIRMED
+  REJECTED
+  SKIPPED // not a completed purchase
+  FAILED // the email could not be read
+}
+
+model GmailConnection {
+  id                    String      @id @default(uuid())
+  userId                String      @unique
+  email                 String
+  encryptedRefreshToken String
+  status                GmailStatus @default(CONNECTED)
+  connectedAt           DateTime    @default(now())
+  lastSyncedAt          DateTime? // start time of the last complete sync
+  user                  User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+// One row for each started "Connect Gmail". Deleted when used, so it works only once.
+model GmailOAuthState {
+  stateHash   String   @id
+  browserHash String
+  userId      String
+  expiresAt   DateTime
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model GmailSync {
+  id            String     @id @default(uuid())
+  userId        String
+  status        SyncStatus @default(RUNNING)
+  startedAt     DateTime   @default(now())
+  finishedAt    DateTime?
+  foundCount    Int        @default(0)
+  importedCount Int        @default(0)
+  skippedCount  Int        @default(0)
+  failedCount   Int        @default(0)
+  errorCode     String?
+  user          User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, startedAt])
+}
+
+model ImportedReceipt {
+  id                     String        @id @default(uuid())
+  userId                 String
+  gmailAddress           String
+  gmailMessageId         String
+  sender                 String
+  subject                String
+  receivedAt             DateTime
+  merchant               String?
+  description            String?
+  amount                 Decimal?      @db.Decimal(18, 3) // in the original currency
+  currency               String?
+  amountIdr              Int? // only for foreign currency, entered by the user
+  date                   DateTime?     @db.Date
+  category               Category      @default(OTHER)
+  transactionRef         String?
+  paymentMethod          String?
+  items                  Json?
+  flags                  String[]
+  status                 ReceiptStatus @default(PENDING_REVIEW)
+  skipReason             String?
+  transactionId          String?       @unique
+  duplicateReceiptId     String?
+  duplicateTransactionId String?
+  createdAt              DateTime      @default(now())
+  updatedAt              DateTime      @updatedAt
+
+  user                 User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transaction          Transaction?      @relation("Confirmed", fields: [transactionId], references: [id], onDelete: SetNull)
+  duplicateTransaction Transaction?      @relation("DuplicateTransaction", fields: [duplicateTransactionId], references: [id], onDelete: SetNull)
+  duplicateReceipt     ImportedReceipt?  @relation("DuplicateReceipt", fields: [duplicateReceiptId], references: [id], onDelete: SetNull)
+  duplicates           ImportedReceipt[] @relation("DuplicateReceipt")
+
+  @@unique([userId, gmailAddress, gmailMessageId])
+  @@index([userId, status, receivedAt])
 }

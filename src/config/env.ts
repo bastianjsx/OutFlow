@@ -10,6 +10,15 @@ const envSchema = z.object({
   GOOGLE_CLIENT_ID: z.string().min(1, "is required"),
   // Keep only the origin, so "http://localhost:5173/" also works.
   FRONTEND_URL: z.url("must be a full address").transform((url) => new URL(url).origin),
+
+  // Gmail import. This uses a different Google Cloud project than sign-in.
+  GMAIL_CLIENT_ID: z.string().min(1, "is required"),
+  GMAIL_CLIENT_SECRET: z.string().min(1, "is required"),
+  GMAIL_REDIRECT_URI: z.url("must be a full address"),
+  GMAIL_RESULT_URL: z.url("must be a full address"),
+  GMAIL_TOKEN_KEY: z.string().regex(/^[0-9a-f]{64}$/i, "must be 64 hexadecimal characters"),
+  GMAIL_SYNC_DAYS: z.coerce.number().int().min(1).max(3650).default(90),
+  GMAIL_SYNC_MAX_MESSAGES: z.coerce.number().int().min(1).max(2000).default(200),
 });
 
 const result = envSchema.safeParse(process.env);

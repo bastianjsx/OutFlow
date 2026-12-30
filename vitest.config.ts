@@ -19,6 +19,13 @@ const testEnv = {
   JWT_SECRET: "only-for-tests-only-for-tests-only-for-tests",
   GOOGLE_CLIENT_ID: "test.apps.googleusercontent.com",
   FRONTEND_URL: "http://localhost:5173",
+  GMAIL_CLIENT_ID: "gmail-test-client",
+  GMAIL_CLIENT_SECRET: "gmail-test-secret",
+  GMAIL_REDIRECT_URI: "http://localhost:3000/api/gmail/callback",
+  GMAIL_RESULT_URL: "http://localhost:5173/settings",
+  GMAIL_TOKEN_KEY: "ab".repeat(32),
+  GMAIL_SYNC_DAYS: "90",
+  GMAIL_SYNC_MAX_MESSAGES: "200",
 };
 Object.assign(process.env, testEnv);
 
