@@ -77,7 +77,3 @@ Then open <http://localhost:5173>. To run the tests, use `npm test` in the `back
 - On the live site, only the project owner can connect Gmail, and only invited test users can sign in with Google. Everyone else can use the demo.
 - Outflow does not connect to banks or e-wallets. Purchases without a receipt email have to be added by hand.
 - Details inside PDF or image attachments are not read.
-
-## Credits
-
-The design is based on [shadcn-fintech](https://github.com/abderrahimghazali/shadcn-fintech) (MIT, see [frontend/LICENSE](frontend/LICENSE)). Outflow itself uses the [MIT license](LICENSE).
