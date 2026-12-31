@@ -91,6 +91,19 @@ it("a transaction can be kept out of the totals, and counted again", async () =>
   expect(await list()).toMatchObject({ total: 2, totals: { spending: 105000, largestSpending: 80000 } });
 });
 
+it("keeps where the money came from", async () => {
+  const { auth } = await createUser();
+  await api.post("/api/transactions").set(auth).send(coffee).expect(201);
+  const { body } = await api.post("/api/transactions").set(auth).send({ ...coffee, paymentMethod: " OVO " }).expect(201);
+  expect(body.data.paymentMethod).toBe("OVO");
+  const path = `/api/transactions/${body.data.id}`;
+
+  expect((await api.get("/api/transactions?search=ovo").set(auth)).body.data).toMatchObject({ total: 1 });
+  // Another change keeps it.
+  expect((await api.patch(path).set(auth).send({ amount: 80000 })).body.data.paymentMethod).toBe("OVO");
+  expect((await api.patch(path).set(auth).send({ paymentMethod: "" })).body.data.paymentMethod).toBeNull();
+});
+
 describe("bad input returns 400", () => {
   const badBodies: [string, object][] = [
     ["empty body", {}],
@@ -105,6 +118,7 @@ describe("bad input returns 400", () => {
     ["date with time", { ...coffee, date: "2026-12-30T10:00:00Z" }],
     ["year zero", { ...coffee, date: "0000-01-01" }],
     ["unknown category", { ...coffee, category: "FOOD" }],
+    ["long payment method", { ...coffee, paymentMethod: "a".repeat(101) }],
     ["isExcluded as text", { ...coffee, isExcluded: "yes" }],
     ["source from client", { ...coffee, source: "EMAIL" }],
     ["userId from client", { ...coffee, userId: randomUUID() }],

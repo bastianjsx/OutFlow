@@ -54,7 +54,7 @@ export function TransactionFilters({
         <Input
           type="search"
           aria-label="Search transactions"
-          placeholder="Search shop or description…"
+          placeholder="Search shop, description or OVO, BCA…"
           maxLength={200}
           value={filters.search}
           onChange={(event) => set({ search: event.target.value })}

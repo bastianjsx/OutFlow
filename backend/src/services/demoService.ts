@@ -104,9 +104,10 @@ function makeTransactions(userId: string, { today, dateOf }: Calendar) {
   const rows: Prisma.TransactionCreateManyInput[] = [];
   for (let monthsAgo = 0; monthsAgo < MONTHS; monthsAgo++) {
     const add = ([day, merchant, amount, category, description]: Row, index = 0) => {
+      const paymentMethod = category === "TRANSPORTATION" ? "GoPay" : category === "FOOD_BEVERAGE" ? "OVO" : "BCA";
       const date = dateOf(monthsAgo, day);
       if (date > today) return; // nothing in the future
-      rows.push({ userId, merchant, amount, category, description, date, source: index % 4 === 1 ? "EMAIL" : "MANUAL" });
+      rows.push({ userId, merchant, amount, category, description, date, paymentMethod, source: index % 4 === 1 ? "EMAIL" : "MANUAL" });
     };
     FIXED.forEach((row) => add(row));
     CHANGING.forEach(([day, merchant, amount, category, description], index) => {

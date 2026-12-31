@@ -40,6 +40,10 @@ export const createSchema = z.strictObject({
   date,
   category: z.enum(Category),
   isExcluded: z.boolean().optional(),
+  paymentMethod: text(100)
+    .transform((value) => value || null)
+    .nullable()
+    .optional(),
 });
 
 const updateSchema = createSchema

@@ -12,6 +12,7 @@ type TransactionInput = {
   date: string; // "YYYY-MM-DD"
   category: Category;
   isExcluded?: boolean; // true: keep it out of every total
+  paymentMethod?: string | null; // where the money came from, such as "OVO"
 };
 
 type TransactionFilters = {
@@ -37,6 +38,7 @@ export async function listTransactions(userId: string, filters: TransactionFilte
     where.OR = [
       { merchant: { contains, mode: "insensitive" } },
       { description: { contains, mode: "insensitive" } },
+      { paymentMethod: { contains, mode: "insensitive" } },
     ];
   }
 

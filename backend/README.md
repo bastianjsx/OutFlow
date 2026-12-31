@@ -158,6 +158,7 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 - `amount`: whole number from 1 to 2147483647
 - `date`: `YYYY-MM-DD`
 - `isExcluded`: optional, `true` keeps it out of every total
+- `paymentMethod`: optional text, where the money came from, such as `OVO` or `BCA`. Filled in from the receipt when the email says it. The names are in `src/services/gmail/paymentSource.ts`
 - `category`: `FOOD_BEVERAGE`, `GROCERIES`, `TRANSPORTATION`, `SHOPPING`, `ENTERTAINMENT`, `LIFESTYLE`, `BILLS_UTILITIES`, `HEALTHCARE`, `EDUCATION`, `TRAVEL`, `OTHER`, or one that is not spending: `INCOME`, `TOP_UP` (to an e-wallet), `TRANSFER` (bank transfers), `STEAM` (left out on purpose)
 
 Any other field, including `source`, returns 400.

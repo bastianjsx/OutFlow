@@ -338,6 +338,15 @@ describe("review", () => {
     expect(await sync(auth)).toMatchObject({ foundCount: 0 });
   });
 
+  it("saves where the money came from", async () => {
+    const { auth, path } = await importOne(
+      receipt("p1", "Receipt from Toko Contoh", "Date: 2026-12-10\nTotal: Rp 5.000\nOVO Cash: Rp 5.000"),
+    );
+    const { body } = await api.post(`${path}/confirm`).set(auth).expect(201);
+    expect(body.data.receipt.paymentMethod).toBe("OVO Cash"); // as in the email
+    expect(body.data.transaction.paymentMethod).toBe("OVO");
+  });
+
   it("needs missing fields before confirming, and solves flags", async () => {
     const { auth, path, item } = await importOne(receipt("t1", "Invoice from Toko Maju", "Tanggal: 28 Desember 2026"));
     expect(item.flags).toEqual(["MISSING_AMOUNT", "MISSING_CURRENCY", "UNCERTAIN_CATEGORY"]);

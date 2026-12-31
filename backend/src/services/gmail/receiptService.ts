@@ -10,6 +10,7 @@ import { AppError } from "../../middleware/errorHandler.js";
 import { createSchema } from "../../routes/transactions.js";
 import { createTransaction } from "../transactionService.js";
 import { findDuplicate } from "./duplicates.js";
+import { findPaymentSource } from "./paymentSource.js";
 import type { ReviewFlag } from "./receiptTypes.js";
 
 type ReceiptChanges = {
@@ -207,6 +208,7 @@ function toTransactionInput(receipt: ImportedReceipt) {
     amount: isRupiah ? receipt.amount?.toNumber() : receipt.amountIdr,
     date: receipt.date?.toISOString().slice(0, 10),
     category: receipt.category,
+    paymentMethod: findPaymentSource(receipt.paymentMethod, receipt.sender),
   });
 }
 

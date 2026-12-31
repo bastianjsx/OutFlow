@@ -32,6 +32,7 @@ export type Transaction = {
   category: Category
   source: "MANUAL" | "EMAIL"
   isExcluded: boolean // the user does not want it in the totals
+  paymentMethod: string | null // where the money came from, such as "OVO"
 }
 
 export type TransactionInput = {
@@ -41,6 +42,7 @@ export type TransactionInput = {
   date: string
   category: Category
   isExcluded?: boolean
+  paymentMethod?: string | null
 }
 
 export type Page<T> = {

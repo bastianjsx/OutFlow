@@ -42,6 +42,7 @@ export function TransactionTable({
           <TableRow>
             <TableHead className="pl-3">Merchant</TableHead>
             <TableHead className="hidden w-44 xl:table-cell">Category</TableHead>
+            <TableHead className="hidden w-32 xl:table-cell">Paid with</TableHead>
             <TableHead className="hidden w-32 lg:table-cell">Date</TableHead>
             <TableHead className="hidden w-24 lg:table-cell">Added by</TableHead>
             <TableHead className="w-32 text-right sm:w-36">Amount</TableHead>
@@ -83,6 +84,11 @@ export function TransactionTable({
                       {/* What the hidden columns show on larger screens. */}
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground xl:hidden">
                         <CategoryBadge category={transaction.category} />
+                        {transaction.paymentMethod && (
+                          <Badge variant="outline" className="max-w-full" title={transaction.paymentMethod}>
+                            <span className="truncate">{transaction.paymentMethod}</span>
+                          </Badge>
+                        )}
                         <span className="flex flex-wrap items-center gap-1.5 lg:hidden">
                           {sourceBadge}
                           {formatDate(transaction.date)}
@@ -93,6 +99,12 @@ export function TransactionTable({
                 </TableCell>
                 <TableCell className="hidden xl:table-cell">
                   <CategoryBadge category={transaction.category} />
+                </TableCell>
+                <TableCell
+                  className="hidden truncate xl:table-cell"
+                  title={transaction.paymentMethod ?? undefined}
+                >
+                  {transaction.paymentMethod ?? <span className="text-muted-foreground">-</span>}
                 </TableCell>
                 <TableCell className="hidden text-muted-foreground lg:table-cell">
                   {formatDate(transaction.date)}

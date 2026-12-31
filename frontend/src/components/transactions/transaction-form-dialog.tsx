@@ -21,6 +21,9 @@ import { isNeverCounted } from "@/lib/categories"
 import { parseRupiah, today } from "@/lib/format"
 import type { Category, Transaction } from "@/lib/types"
 
+// Suggestions only. You can type any other name.
+const PAYMENT_METHODS = ["Cash", "BCA", "Mandiri", "BRI", "BNI", "OVO", "GoPay", "DANA", "ShopeePay"]
+
 // Adds a new transaction, or edits one when "transaction" is given.
 // Show it only while it is open, so every time starts with a clean form.
 export function TransactionFormDialog({
@@ -37,6 +40,7 @@ export function TransactionFormDialog({
   const [date, setDate] = useState(transaction?.date ?? today())
   const [category, setCategory] = useState<Category | null>(transaction?.category ?? null)
   const [description, setDescription] = useState(transaction?.description ?? "")
+  const [paymentMethod, setPaymentMethod] = useState(transaction?.paymentMethod ?? "")
   const [isExcluded, setIsExcluded] = useState(transaction?.isExcluded ?? false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [isBusy, setIsBusy] = useState(false)
@@ -65,6 +69,7 @@ export function TransactionFormDialog({
         amount: rupiah,
         date,
         category,
+        paymentMethod: paymentMethod.trim() || null,
         isExcluded,
       }
       if (transaction) await api.updateTransaction(transaction.id, input)
@@ -130,6 +135,26 @@ export function TransactionFormDialog({
           </div>
           <Field id="category" label="Category" error={errors.category}>
             {(props) => <CategorySelect {...props} value={category} onChange={setCategory} />}
+          </Field>
+          <Field id="paymentMethod" label="Paid with" isOptional error={errors.paymentMethod}>
+            {(props) => (
+              <>
+                <Input
+                  {...props}
+                  value={paymentMethod}
+                  maxLength={100}
+                  list="payment-methods"
+                  autoComplete="off"
+                  placeholder="OVO, BCA, GoPay…"
+                  onChange={(event) => setPaymentMethod(event.target.value)}
+                />
+                <datalist id="payment-methods">
+                  {PAYMENT_METHODS.map((name) => (
+                    <option key={name} value={name} />
+                  ))}
+                </datalist>
+              </>
+            )}
           </Field>
           <Field id="description" label="Description" isOptional error={errors.description}>
             {(props) => (
