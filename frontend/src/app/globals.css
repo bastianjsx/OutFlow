@@ -74,6 +74,7 @@
   --chart-5: oklch(0.269 0 0);
   /* One color per category. Checked for color blindness; the name is always shown too. */
   --category-food: #257de0;
+  --category-groceries: #7a3e1d;
   --category-transport: #f47230;
   --category-shopping: #00b894;
   --category-entertainment: #f2a600;
@@ -119,6 +120,7 @@
   --chart-4: oklch(0.371 0 0);
   --chart-5: oklch(0.269 0 0);
   --category-food: #338ced;
+  --category-groceries: #8f5a3c;
   --category-transport: #e76624;
   --category-shopping: #00a888;
   --category-entertainment: #d28e05;

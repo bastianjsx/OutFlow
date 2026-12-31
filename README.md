@@ -14,7 +14,7 @@ Outflow is a personal expense tracker. It shows where your money goes each month
 - **Analytics:** spending per category, compared with last month.
 - **Daily sync:** new receipts are collected every morning.
 
-Money that is not spending, such as income, e-wallet top-ups and bank transfers, is kept out of the spending totals.
+Money that is not spending, such as income, e-wallet top-ups and bank transfers, is kept out of the spending totals. So are Steam purchases and every transaction you mark as "Don't count".
 
 ## How a receipt becomes an expense
 

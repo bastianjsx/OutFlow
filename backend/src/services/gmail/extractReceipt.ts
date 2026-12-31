@@ -338,8 +338,10 @@ function findService(lines: string[]) {
     /\b(?:starbucks|mcdonald'?s?|kfc|burger|pizza|coffee|kopi|cafe|café|restaurants?|restoran|resto|warung|bakery|bakso|nasi|ayam|sushi|gofood|grabfood|shopeefood|foodpanda|ubereats|doordash|americano|latte|makan(?:an)?|meal|food|lunch|dinner)\b/i,
   TRANSPORTATION:
     /\b(?:uber|lyft|taxi|taksi|bluebird|gocar|goride|grabcar|grabbike|maxim|mrt|lrt|transjakarta|parking|parkir|toll|tol|pertamina|shell|bensin|fuel|trip with|your ride|your trip|perjalanan)\b/i,
+  GROCERIES:
+    /\b(?:indomaret|alfamart|alfamidi|lawson|circle[ -]?k|ck|family ?mart|super ?indo|hypermart|minimarket|supermarket)\b/i,
   SHOPPING:
-    /\b(?:amazon|tokopedia|shopee|lazada|blibli|zalora|uniqlo|h&m|ikea|ebay|etsy|indomaret|alfamart|lawson|circle[ -]?k|ck|supermarket)\b/i,
+    /\b(?:amazon|tokopedia|shopee|lazada|blibli|zalora|uniqlo|h&m|ikea|ebay|etsy|tiktok(?: ?shop)?)\b/i,
   ENTERTAINMENT:
     /\b(?:netflix|spotify|disney|hbo|vidio|youtube|playstation|nintendo|xxi|cgv|cinema|bioskop|concert|konser|games?)\b/i,
   // "Cuci steam" and "steam motor" are places that wash vehicles.

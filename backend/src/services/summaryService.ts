@@ -18,7 +18,11 @@ export async function getSummary(userId: string, now = new Date()) {
     // The database adds up amounts per day and category. We combine them into months below.
     db.transaction.groupBy({
       by: ["date", "category"],
-      where: { userId, date: { gte: firstDay(month - MONTHS_SHOWN + 1), lt: firstDay(month + 1) } },
+      where: {
+        userId,
+        isExcluded: false,
+        date: { gte: firstDay(month - MONTHS_SHOWN + 1), lt: firstDay(month + 1) },
+      },
       _sum: { amount: true },
     }),
     db.transaction.findMany({

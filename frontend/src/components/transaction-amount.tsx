@@ -1,24 +1,25 @@
 import { cn } from "@/lib/utils"
 import { formatMoney } from "@/lib/format"
+import { isNeverCounted } from "@/lib/categories"
 import type { Transaction } from "@/lib/types"
 
-// "+" for money you received, "-" for spending, no sign for money you only moved.
+// "+" for money you received, "-" for spending, no sign for money that is not in the totals.
 export function TransactionAmount({
-  transaction: { amount, category },
+  transaction: { amount, category, isExcluded },
 }: {
-  transaction: Pick<Transaction, "amount" | "category">
+  transaction: Pick<Transaction, "amount" | "category" | "isExcluded">
 }) {
-  const isIncome = category === "INCOME"
-  const isMoved = category === "TOP_UP" || category === "TRANSFER"
+  const isLeftOut = isExcluded || isNeverCounted(category)
+  const isIncome = category === "INCOME" && !isLeftOut
   return (
     <span
       className={cn(
         "text-sm font-semibold whitespace-nowrap tabular-nums",
         isIncome && "text-emerald-700 dark:text-emerald-400",
-        isMoved && "text-muted-foreground"
+        isLeftOut && "text-muted-foreground"
       )}
     >
-      {isIncome ? "+" : isMoved ? "" : "-"}
+      {isIncome ? "+" : isLeftOut ? "" : "-"}
       {formatMoney(amount)}
     </span>
   )

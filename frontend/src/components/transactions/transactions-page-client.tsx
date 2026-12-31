@@ -21,7 +21,7 @@ import { TransactionTable } from "@/components/transactions/transaction-table"
 import { Button } from "@/components/ui/button"
 import { useDebounced } from "@/hooks/use-debounced"
 import { useLoad } from "@/hooks/use-load"
-import { api } from "@/lib/api"
+import { api, errorMessage } from "@/lib/api"
 import { formatMoney } from "@/lib/format"
 import type { Transaction, TransactionQuery } from "@/lib/types"
 import { cn } from "@/lib/utils"
@@ -66,6 +66,16 @@ export function TransactionsPageClient() {
     if (message) {
       toast.success(message)
       reload()
+    }
+  }
+
+  async function toggleExcluded({ id, merchant, isExcluded }: Transaction) {
+    try {
+      await api.updateTransaction(id, { isExcluded: !isExcluded })
+      toast.success(isExcluded ? `${merchant} counts again` : `${merchant} is not in your totals any more`)
+      reload()
+    } catch (failure) {
+      toast.error(errorMessage(failure))
     }
   }
 
@@ -134,7 +144,12 @@ export function TransactionsPageClient() {
           aria-busy={isUpdating}
           className={cn("space-y-4 transition-opacity", isUpdating && "opacity-60")}
         >
-          <TransactionTable transactions={data.items} onEdit={setEditing} onDelete={setDeleting} />
+          <TransactionTable
+            transactions={data.items}
+            onEdit={setEditing}
+            onToggleExcluded={toggleExcluded}
+            onDelete={setDeleting}
+          />
           <Pager page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
         </div>
       )}

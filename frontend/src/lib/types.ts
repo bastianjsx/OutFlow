@@ -2,17 +2,17 @@
 
 export type SpendingCategory =
   | "FOOD_BEVERAGE"
+  | "GROCERIES"
   | "TRANSPORTATION"
   | "SHOPPING"
   | "ENTERTAINMENT"
-  | "STEAM"
   | "BILLS_UTILITIES"
   | "HEALTHCARE"
   | "EDUCATION"
   | "TRAVEL"
   | "OTHER"
 
-export type Category = SpendingCategory | "INCOME" | "TOP_UP" | "TRANSFER"
+export type Category = SpendingCategory | "INCOME" | "TOP_UP" | "TRANSFER" | "STEAM"
 
 export type User = {
   id: string
@@ -30,6 +30,7 @@ export type Transaction = {
   date: string // "YYYY-MM-DD"
   category: Category
   source: "MANUAL" | "EMAIL"
+  isExcluded: boolean // the user does not want it in the totals
 }
 
 export type TransactionInput = {
@@ -38,6 +39,7 @@ export type TransactionInput = {
   amount: number
   date: string
   category: Category
+  isExcluded?: boolean
 }
 
 export type Page<T> = {

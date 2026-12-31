@@ -1,6 +1,6 @@
 "use client"
 
-import { MoreHorizontalIcon, PencilIcon, Trash2Icon } from "lucide-react"
+import { EyeIcon, EyeOffIcon, MoreHorizontalIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import { CategoryBadge } from "@/components/category"
 import { MerchantAvatar } from "@/components/merchant-avatar"
 import { TransactionAmount } from "@/components/transaction-amount"
@@ -20,16 +20,19 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table"
+import { isNeverCounted } from "@/lib/categories"
 import { formatDate } from "@/lib/format"
 import type { Transaction } from "@/lib/types"
 
 export function TransactionTable({
   transactions,
   onEdit,
+  onToggleExcluded,
   onDelete,
 }: {
   transactions: Transaction[]
   onEdit: (transaction: Transaction) => void
+  onToggleExcluded: (transaction: Transaction) => void
   onDelete: (transaction: Transaction) => void
 }) {
   return (
@@ -64,6 +67,11 @@ export function TransactionTable({
                       >
                         {transaction.merchant}
                       </p>
+                      {transaction.isExcluded && (
+                        <Badge variant="outline" className="text-muted-foreground">
+                          Not counted
+                        </Badge>
+                      )}
                       {transaction.description && (
                         <p
                           className="truncate text-xs text-muted-foreground"
@@ -99,11 +107,17 @@ export function TransactionTable({
                       <MoreHorizontalIcon aria-hidden />
                       <span className="sr-only">Actions for {transaction.merchant}</span>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
+                    <DropdownMenuContent align="end" className="w-auto">
                       <DropdownMenuItem onClick={() => onEdit(transaction)}>
                         <PencilIcon aria-hidden />
                         Edit
                       </DropdownMenuItem>
+                      {!isNeverCounted(transaction.category) && (
+                        <DropdownMenuItem onClick={() => onToggleExcluded(transaction)}>
+                          {transaction.isExcluded ? <EyeIcon aria-hidden /> : <EyeOffIcon aria-hidden />}
+                          {transaction.isExcluded ? "Count again" : "Don't count"}
+                        </DropdownMenuItem>
+                      )}
                       <DropdownMenuItem variant="destructive" onClick={() => onDelete(transaction)}>
                         <Trash2Icon aria-hidden />
                         Delete

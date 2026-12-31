@@ -39,6 +39,7 @@ export const createSchema = z.strictObject({
   amount: z.number().int().positive().max(MAX_AMOUNT),
   date,
   category: z.enum(Category),
+  isExcluded: z.boolean().optional(),
 });
 
 const updateSchema = createSchema

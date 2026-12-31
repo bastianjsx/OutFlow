@@ -117,7 +117,7 @@ const receipts: [string, Sample, Partial<ReceiptDraft>][] = [
   [
     "total without a currency, which is clear from another line",
     { subject: "Struk Indomaret", sender: "Indomaret", text: "Tgl: 30-12-2026\nSabun\t2\tRp 24.000\nTotal: 24.000" },
-    { amount: "24000", currency: "IDR", date: "2026-12-30", category: "SHOPPING", items: [{ name: "Sabun", quantity: 2, price: 24000 }] },
+    { amount: "24000", currency: "IDR", date: "2026-12-30", category: "GROCERIES", items: [{ name: "Sabun", quantity: 2, price: 24000 }] },
   ],
   [
     "total without any currency",
@@ -177,7 +177,7 @@ describe("BCA transaction journal", () => {
   it.each([[": "], [":</td><td>"], [""]])("reads all fields with separator '%s'", async (separator) => {
     expect(await readJournal("Successful", separator)).toEqual({
       merchant: "IDM INDOMARET X", description: null, amount: "54300", currency: "IDR", date: "2026-12-26",
-      category: "SHOPPING", transactionRef: "123456789012", paymentMethod: "TAHAPAN - 1234****56",
+      category: "GROCERIES", transactionRef: "123456789012", paymentMethod: "TAHAPAN - 1234****56",
       items: null, flags: [], skipReason: null,
     });
   });
@@ -217,10 +217,14 @@ it.each([
   ["FOOD_BEVERAGE", "KFC - Shell S Parman"],
   ["TRANSPORTATION", "Shell S Parman - KFC"],
   ["STEAM", "Steam Games"],
-  ["SHOPPING", "Indomaret Rumah Sakit Contoh"],
-  ["SHOPPING", "LAWSON CAB SYAHDAN"],
-  ["SHOPPING", "CIRCLE K CONTOH"],
-  ["SHOPPING", "CK CONTOH"],
+  ["GROCERIES", "Indomaret Rumah Sakit Contoh"],
+  ["GROCERIES", "LAWSON CAB SYAHDAN"],
+  ["GROCERIES", "CIRCLE K CONTOH"],
+  ["GROCERIES", "CK CONTOH"],
+  ["GROCERIES", "ALFAMART CONTOH"],
+  ["SHOPPING", "TikTok Shop"],
+  ["SHOPPING", "Tokopedia"],
+  ["SHOPPING", "Shopee"],
 ])("the first word of a shop name decides: %s for %s", async (category, shop) => {
   const draft = await read({ subject: "Receipt", text: `Merchant: ${shop}\nDate: 2026-12-29\nTotal: Rp 65.500` });
   expect(draft).toMatchObject({ category, flags: [] });

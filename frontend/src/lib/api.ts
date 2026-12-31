@@ -105,7 +105,7 @@ export const api = {
     request<Transaction>("GET", `/api/transactions/${encodeURIComponent(id)}`),
   createTransaction: (body: TransactionInput) =>
     request<Transaction>("POST", "/api/transactions", { body }),
-  updateTransaction: (id: string, body: TransactionInput) =>
+  updateTransaction: (id: string, body: Partial<TransactionInput>) =>
     request<Transaction>("PATCH", `/api/transactions/${id}`, { body }),
   deleteTransaction: (id: string) => request<void>("DELETE", `/api/transactions/${id}`),
 

@@ -23,7 +23,7 @@ const FIXED: Row[] = [
 ];
 const CHANGING: Row[] = [
   [2, "GoPay", 300_000, "TOP_UP"],
-  [3, "Indomaret", 87_500, "SHOPPING", "Soap, snacks, and drinks"],
+  [3, "Indomaret", 87_500, "GROCERIES", "Soap, snacks, and drinks"],
   [4, "Kopi Kenangan", 38_000, "FOOD_BEVERAGE"],
   [6, "Grab", 27_500, "TRANSPORTATION", "To campus"],
   [7, "Warung Bu Siti", 32_000, "FOOD_BEVERAGE", "Lunch"],
@@ -33,7 +33,7 @@ const CHANGING: Row[] = [
   [14, "GoFood", 74_500, "FOOD_BEVERAGE", "Dinner"],
   [17, "Tokopedia", 245_000, "SHOPPING", "Headphones"],
   [18, "KRL Commuter Line", 16_000, "TRANSPORTATION"],
-  [20, "Superindo", 312_000, "FOOD_BEVERAGE", "Weekly groceries"],
+  [20, "Superindo", 312_000, "GROCERIES", "Weekly groceries"],
   [21, "GoPay", 200_000, "TOP_UP"],
   [22, "Gramedia", 128_000, "EDUCATION", "Textbook"],
   [23, "Cinema XXI", 100_000, "ENTERTAINMENT", "Movie tickets"],
@@ -41,13 +41,13 @@ const CHANGING: Row[] = [
   [27, "Gojek", 24_000, "TRANSPORTATION"],
   [5, "Telkomsel", 100_000, "BILLS_UTILITIES", "Phone data"],
   [8, "Laundry Kilat", 45_000, "OTHER", "Weekly laundry"],
-  [10, "Alfamart", 56_500, "SHOPPING", "Toothpaste and tissues"],
+  [10, "Alfamart", 56_500, "GROCERIES", "Toothpaste and tissues"],
   [13, "Shopee", 135_000, "SHOPPING", "Phone case"],
-  [16, "Superindo", 187_000, "FOOD_BEVERAGE", "Groceries"],
+  [16, "Superindo", 187_000, "GROCERIES", "Groceries"],
   [19, "Fotokopi Jaya", 18_500, "EDUCATION", "Print assignment"],
   [22, "Laundry Kilat", 45_000, "OTHER", "Weekly laundry"],
   [24, "Pizza Hut", 142_000, "FOOD_BEVERAGE", "Dinner with friends"],
-  [26, "Indomaret", 64_000, "SHOPPING", "Snacks"],
+  [26, "Indomaret", 64_000, "GROCERIES", "Snacks"],
   [28, "Futsal Center", 40_000, "ENTERTAINMENT", "Share of the field"],
 ];
 // Small daily purchases. Which one it is depends on the date, so it looks random but never changes.

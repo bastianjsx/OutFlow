@@ -2,8 +2,8 @@ import { db } from "../config/db.js";
 import type { Category, Prisma, Source, Transaction } from "../generated/prisma/client.js";
 import { AppError } from "../middleware/errorHandler.js";
 
-// Money that comes in or only moves between your own accounts is not spending.
-export const NOT_SPENDING: Category[] = ["INCOME", "TOP_UP", "TRANSFER"];
+// Money that comes in or only moves is not spending. Steam is left out because the user wants that.
+export const NOT_SPENDING: Category[] = ["INCOME", "TOP_UP", "TRANSFER", "STEAM"];
 
 type TransactionInput = {
   merchant: string;
@@ -11,6 +11,7 @@ type TransactionInput = {
   amount: number;
   date: string; // "YYYY-MM-DD"
   category: Category;
+  isExcluded?: boolean; // true: keep it out of every total
 };
 
 type TransactionFilters = {
@@ -50,7 +51,7 @@ export async function listTransactions(userId: string, filters: TransactionFilte
     }),
     // Totals cover every matching transaction, not only this page.
     db.transaction.groupBy({
-      by: ["category"],
+      by: ["category", "isExcluded"],
       where,
       _sum: { amount: true },
       _max: { amount: true },
@@ -58,8 +59,9 @@ export async function listTransactions(userId: string, filters: TransactionFilte
     }),
   ]);
 
-  const spending = categories.filter((row) => !NOT_SPENDING.includes(row.category));
-  const income = categories.filter((row) => row.category === "INCOME");
+  const counted = categories.filter((row) => !row.isExcluded);
+  const spending = counted.filter((row) => !NOT_SPENDING.includes(row.category));
+  const income = counted.filter((row) => row.category === "INCOME");
   const sum = (rows: typeof categories) =>
     rows.reduce((total, row) => total + (row._sum.amount ?? 0), 0);
 

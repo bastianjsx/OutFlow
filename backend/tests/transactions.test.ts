@@ -74,6 +74,23 @@ it("User A cannot read, change, or delete User B's transactions", async () => {
   expect((await api.get(path).set(b.auth)).body.data).toEqual(body.data);
 });
 
+it("a transaction can be kept out of the totals, and counted again", async () => {
+  const { auth } = await createUser();
+  await api.post("/api/transactions").set(auth).send(coffee).expect(201);
+  const { body } = await api.post("/api/transactions").set(auth).send({ ...coffee, amount: 90000 }).expect(201);
+  expect(body.data.isExcluded).toBe(false);
+  const path = `/api/transactions/${body.data.id}`;
+  const list = async () => (await api.get("/api/transactions").set(auth)).body.data;
+
+  await api.patch(path).set(auth).send({ isExcluded: true }).expect(200);
+  expect(await list()).toMatchObject({ total: 2, totals: { spending: 25000, largestSpending: 25000 } });
+  // Another change keeps the choice.
+  expect((await api.patch(path).set(auth).send({ amount: 80000 })).body.data.isExcluded).toBe(true);
+
+  await api.patch(path).set(auth).send({ isExcluded: false }).expect(200);
+  expect(await list()).toMatchObject({ total: 2, totals: { spending: 105000, largestSpending: 80000 } });
+});
+
 describe("bad input returns 400", () => {
   const badBodies: [string, object][] = [
     ["empty body", {}],
@@ -88,6 +105,7 @@ describe("bad input returns 400", () => {
     ["date with time", { ...coffee, date: "2026-12-30T10:00:00Z" }],
     ["year zero", { ...coffee, date: "0000-01-01" }],
     ["unknown category", { ...coffee, category: "FOOD" }],
+    ["isExcluded as text", { ...coffee, isExcluded: "yes" }],
     ["source from client", { ...coffee, source: "EMAIL" }],
     ["userId from client", { ...coffee, userId: randomUUID() }],
   ];

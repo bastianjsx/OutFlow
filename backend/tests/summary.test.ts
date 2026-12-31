@@ -44,12 +44,26 @@ it("has correct totals when this month is January", async () => {
   expect(summary.recent.map((t) => t.amount)).toEqual([7000, 4000, 2000, 1000, 300]);
 });
 
-it("leaves income, top-ups and transfers out of spending", async () => {
+it("leaves out transactions the user does not want to count", async () => {
+  const { user } = await createUser();
+  await add(user.id, "2026-12-01", 100, "SHOPPING");
+  const input = { merchant: "Shop", date: "2026-12-02", isExcluded: true };
+  await createTransaction(user.id, { ...input, amount: 900, category: "SHOPPING" });
+  await createTransaction(user.id, { ...input, amount: 5000, category: "INCOME" });
+
+  const summary = await getSummary(user.id, noon("2026-12-15"));
+  expect(summary).toMatchObject({ thisMonth: 100, incomeThisMonth: 0 });
+  expect(summary.byCategory).toContainEqual({ category: "SHOPPING", total: 100 });
+  expect(summary.recent).toHaveLength(3); // still in the lists
+});
+
+it("leaves income, top-ups, transfers and Steam out of spending", async () => {
   const { user } = await createUser();
   await add(user.id, "2026-12-01", 100, "SHOPPING");
   await add(user.id, "2026-12-02", 5000, "INCOME");
   await add(user.id, "2026-12-03", 300, "TOP_UP");
   await add(user.id, "2026-12-04", 400, "TRANSFER");
+  await add(user.id, "2026-12-05", 700, "STEAM");
   await add(user.id, "2026-11-04", 9000, "INCOME");
 
   const summary = await getSummary(user.id, noon("2026-12-15"));

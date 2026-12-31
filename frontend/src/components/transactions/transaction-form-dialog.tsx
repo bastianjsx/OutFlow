@@ -5,6 +5,7 @@ import { Loader2Icon } from "lucide-react"
 import { CategorySelect } from "@/components/category"
 import { Field } from "@/components/field"
 import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
 import {
   Dialog,
   DialogContent,
@@ -16,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { api, ApiError, errorMessage } from "@/lib/api"
+import { isNeverCounted } from "@/lib/categories"
 import { parseRupiah, today } from "@/lib/format"
 import type { Category, Transaction } from "@/lib/types"
 
@@ -35,6 +37,7 @@ export function TransactionFormDialog({
   const [date, setDate] = useState(transaction?.date ?? today())
   const [category, setCategory] = useState<Category | null>(transaction?.category ?? null)
   const [description, setDescription] = useState(transaction?.description ?? "")
+  const [isExcluded, setIsExcluded] = useState(transaction?.isExcluded ?? false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [isBusy, setIsBusy] = useState(false)
 
@@ -62,6 +65,7 @@ export function TransactionFormDialog({
         amount: rupiah,
         date,
         category,
+        isExcluded,
       }
       if (transaction) await api.updateTransaction(transaction.id, input)
       else await api.createTransaction(input)
@@ -137,6 +141,15 @@ export function TransactionFormDialog({
               />
             )}
           </Field>
+
+          {category && isNeverCounted(category) ? (
+            <p className="text-sm text-muted-foreground">This category is never in your totals.</p>
+          ) : (
+            <label className="flex cursor-pointer items-center gap-2 text-sm">
+              <Checkbox checked={isExcluded} onCheckedChange={setIsExcluded} />
+              Don&apos;t count this in my totals
+            </label>
+          )}
 
           {errors.form && (
             <p role="alert" className="text-sm text-destructive">
