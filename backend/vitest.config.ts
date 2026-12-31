@@ -16,6 +16,7 @@ url.pathname = TEST_DATABASE;
 const testEnv = {
   NODE_ENV: "test",
   DATABASE_URL: url.toString(),
+  DIRECT_URL: url.toString(), // or migrations would use the one in .env, your real database
   JWT_SECRET: "only-for-tests-only-for-tests-only-for-tests",
   GOOGLE_CLIENT_ID: "test.apps.googleusercontent.com",
   FRONTEND_URL: "http://localhost:5173",

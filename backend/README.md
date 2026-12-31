@@ -223,6 +223,8 @@ In a sync, `foundCount` counts new emails only and `skippedCount` counts emails 
 
 **Where to change things:** the search words are in `src/config/gmail.ts`. After changing them, disconnect and connect Gmail again. Otherwise the next sync only looks at new emails, not at the last 90 days. The reading rules are in `src/services/gmail/extractReceipt.ts`. After changing them, click **Read again** under **Email Integration** to correct the receipts that still wait, and the category of confirmed ones that were `OTHER` or that belong in a newer category (`NEWER_CATEGORIES` in `syncService.ts`). To use another extractor, implement `ReceiptExtractor` and change one line in `syncService.ts`.
 
+**Online database:** Vercel runs several copies of the backend at the same time, and each one needs database connections. With Supabase, set `DATABASE_URL` to the **Transaction pooler** address (port 6543) and `DIRECT_URL` to the **Session pooler** address (port 5432). With only port 5432, requests can fail with "Something went wrong" when the connections run out.
+
 ## Commands
 
 | Command | What it does |
