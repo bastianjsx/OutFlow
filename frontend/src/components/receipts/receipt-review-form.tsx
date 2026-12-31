@@ -139,7 +139,7 @@ export function ReceiptReviewForm({
       const updated = await saveChanges()
       if (type === "confirm" && !updated.flags.includes("POSSIBLE_DUPLICATE")) {
         await confirm()
-        return // stay busy until the next page opens
+        return // stay busy until the list opens
       }
       if (type === "save") toast.success("Changes saved")
       else setQuestion("duplicate")
@@ -152,25 +152,19 @@ export function ReceiptReviewForm({
   async function confirm() {
     await api.confirmReceipt(receipt.id)
     toast.success("Saved as a transaction")
-    await openNext()
+    closePage()
   }
 
   async function reject() {
     await api.rejectReceipt(receipt.id)
     toast.success("Receipt rejected")
-    await openNext()
+    closePage()
   }
 
-  async function openNext() {
-    setBusy("confirm") // no more clicks while the next page opens
+  function closePage() {
+    setBusy("confirm") // no more clicks while the list opens
     refreshPendingCount()
-    let next: Receipt | undefined
-    try {
-      next = (await api.listReceipts({ status: "PENDING_REVIEW", pageSize: 1 })).items[0]
-    } catch {
-      // Go to the list. It shows its own error.
-    }
-    router.push(next ? `/receipts/${next.id}` : "/receipts")
+    router.push("/receipts")
   }
 
   // The questions show their own errors, except when somebody already reviewed the receipt.
