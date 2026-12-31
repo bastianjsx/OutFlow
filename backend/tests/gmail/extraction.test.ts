@@ -395,6 +395,28 @@ describe("Grab receipts", () => {
     });
   });
 
+  // The top shows what you paid. The list below has the food and the total of the whole group.
+  it.each([
+    ["Rp 8760", "8760"],
+    ["Rp 114000", "114000"], // one person paid for everybody
+  ])("takes only your own total of a group order: %s", async (paid, amount) => {
+    const draft = await readGrab(
+      `<h2>Selamat menikmati makanan Anda!</h2>
+      <table><tr><td><b>TOTAL</b><br>${paid}</td><td><b>TANGGAL | WAKTU</b><br>13 Dec 26 19:01 +0700</td></tr></table>
+      <table><tr><td><div>Jenis Kendaraan:</div><div>Group Order GrabFood</div><div>Diterbitkan untuk</div><div>Budi</div>
+        <div>Pesanan ID</div><div>A-Z9Y8X7W6V5</div><div>Pesanan Dari:</div><div>Contoh Jaya - Kota</div></td>
+      <td><table><tr><td>Detail Pembayaran:</td></tr><tr><td>Semua orang membayar pesanan mereka sendiri</td></tr>
+        <tr><td>1x &nbsp; Milk Tea</td><td>Rp 26000</td></tr><tr><td>1x &nbsp; Mango Yogurt</td><td>Rp 88000</td></tr>
+        <tr><td>Subtotal</td><td>Rp 114000</td></tr><tr><td>TOTAL (INCL. TAX)</td><td>Rp 114000</td></tr>
+        <tr><td>Total Pembayaran</td><td>Rp 114000</td></tr></table></td></tr></table>`,
+      "2026-12-13T19:53:00+07:00",
+    );
+    expect(draft).toMatchObject({
+      merchant: "Contoh Jaya - Kota", amount, currency: "IDR", date: "2026-12-13", category: "FOOD_BEVERAGE",
+      description: "Group order", items: null, flags: [], skipReason: null,
+    });
+  });
+
   const headers = [
     // The label and value can be in one cell, or in two rows.
     `<tr><td><b>TOTAL</b><br>Rp 41500</td><td><b>TANGGAL | WAKTU</b><br>17 Dec 26 17:21 +0700</td></tr>`,

@@ -14,15 +14,18 @@ export const ruleExtractor: ReceiptExtractor = {
       // Some tables put the ":" in the second column: "Status<tab>: Successful"
       .map((line) => line.slice(0, MAX_LINE_LENGTH).replace(/\t ?:[ \t]*/, ": "));
     const text = lines.join("\n");
-    const total = findTotal(lines, text);
+    const isGroupOrder = GROUP_ORDER.test(text);
+    const total = isGroupOrder ? findFirstTotal(lines, text) : findTotal(lines, text);
     const date = findDate(lines, text, email.receivedAt);
-    const items = findItems(lines);
+    // The list has the food of everybody, and does not say which is yours.
+    const items = isGroupOrder ? null : findItems(lines);
     const isIncome = INCOME_WORDS.test(`${email.subject}\n${text}`);
     const merchant =
       (isIncome ? valueAfter(lines, PAYER_LABEL) : null) ??
       findMerchant(lines, email.subject) ??
       (/^steam (?:support|store)$/i.test(email.senderName ?? "") ? "Steam" : null);
     const description =
+      (isGroupOrder ? "Group order" : null) ??
       items?.map((item) => item.name).join(", ") ??
       valueAfter(lines, /^(?:item|items|description|product|produk|barang|deskripsi|keterangan|layanan)$/i, isNotTableHeader) ??
       findFirstTableItem(lines);
@@ -107,6 +110,20 @@ function findTotal(lines: string[], text: string): Total {
     const clearest =
       found.find((money) => money.currency) ?? found.find((money) => money.isAmbiguousSymbol) ?? found[0];
     return { amount: clearest.amount, ...findCurrency(clearest, text) };
+  }
+  return { amount: null, currency: null, flags: [] };
+}
+
+// Friends order together, and each one gets an email. The first total is what you paid yourself.
+// The totals below it are for the whole group.
+const GROUP_ORDER = /\bgroup order\b|\bsemua orang membayar pesanan mereka\b/i;
+
+function findFirstTotal(lines: string[], text: string): Total {
+  for (const [index, line] of lines.entries()) {
+    for (const label of TOTAL_LABELS) {
+      const [money] = moneyAfterLabel(label, line, lines[index + 1] ?? "");
+      if (money) return { amount: money.amount, ...findCurrency(money, text) };
+    }
   }
   return { amount: null, currency: null, flags: [] };
 }
