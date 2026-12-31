@@ -48,10 +48,8 @@ The ports are for running it on your own computer. The browser only talks to the
 | React 19 | User interface |
 | TypeScript | Type-safe code |
 | Tailwind CSS 4 | Styling |
-| shadcn/ui and Base UI | Interface components |
 | Recharts | Charts |
 | next-themes | Light and dark mode |
-| Sonner | Short messages, such as the one with **Undo** |
 | write-excel-file | Export to Excel |
 
 ### Backend
