@@ -291,7 +291,7 @@ describe("read again", () => {
     const after = await byShop();
     expect(Object.fromEntries(Object.entries(after).map(([shop, item]) => [shop, item.category]))).toEqual({
       Indomaret: "GROCERIES", Steam: "STEAM", Lawson: "GROCERIES", "Toko Contoh": "OTHER",
-      Alfamart: "FOOD_BEVERAGE", "Circle K": "TRAVEL", Tokopedia: "SHOPPING", Uniqlo: "LIFESTYLE", Garena: "GAMING",
+      Alfamart: "FOOD_BEVERAGE", "Circle K": "TRAVEL", Tokopedia: "SHOPPING", Uniqlo: "LIFESTYLE", Garena: "ENTERTAINMENT",
     });
     expect(after.Steam).toMatchObject({ amount: 7000, isExcluded: true }); // only the category changes
     expect((await items(auth)).other).toMatchObject({ status: "CONFIRMED", flags: [] });

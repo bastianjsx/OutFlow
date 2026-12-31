@@ -158,7 +158,7 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 - `amount`: whole number from 1 to 2147483647
 - `date`: `YYYY-MM-DD`
 - `isExcluded`: optional, `true` keeps it out of every total
-- `category`: `FOOD_BEVERAGE`, `GROCERIES`, `TRANSPORTATION`, `SHOPPING`, `ENTERTAINMENT`, `GAMING`, `LIFESTYLE`, `BILLS_UTILITIES`, `HEALTHCARE`, `EDUCATION`, `TRAVEL`, `OTHER`, or one that is not spending: `INCOME`, `TOP_UP` (to an e-wallet), `TRANSFER` (bank transfers), `STEAM` (left out on purpose)
+- `category`: `FOOD_BEVERAGE`, `GROCERIES`, `TRANSPORTATION`, `SHOPPING`, `ENTERTAINMENT`, `LIFESTYLE`, `BILLS_UTILITIES`, `HEALTHCARE`, `EDUCATION`, `TRAVEL`, `OTHER`, or one that is not spending: `INCOME`, `TOP_UP` (to an e-wallet), `TRANSFER` (bank transfers), `STEAM` (left out on purpose)
 
 Any other field, including `source`, returns 400.
 
@@ -166,7 +166,7 @@ Any other field, including `source`, returns 400.
 
 **List response**: `{ items, page, pageSize, total, totals }`. `totals` has `spending`, `income` and `largestSpending` for all matching transactions, not only this page.
 
-**Summary**: `thisMonth` and `lastMonth` are your spending. `INCOME`, `TOP_UP`, `TRANSFER`, `STEAM` and transactions with `isExcluded` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 12 spending categories for this month, and `byCategoryLastMonth` is the same for last month. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
+**Summary**: `thisMonth` and `lastMonth` are your spending. `INCOME`, `TOP_UP`, `TRANSFER`, `STEAM` and transactions with `isExcluded` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 11 spending categories for this month, and `byCategoryLastMonth` is the same for last month. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
 
 **Responses**: success is `{ "data": ... }`. An error is `{ "error": { "message": "...", "details": [] } }`. For bad input, `details` lists each `field` and `message`.
 

@@ -229,7 +229,7 @@ async function findWaiting(userId: string, gmailAddress: string) {
 
 // The categories that were added later, under the category that their shops had before.
 const NEWER_CATEGORIES: Partial<Record<Category, Category[]>> = {
-  ENTERTAINMENT: ["STEAM", "GAMING"],
+  ENTERTAINMENT: ["STEAM"],
   SHOPPING: ["GROCERIES", "LIFESTYLE"],
 };
 

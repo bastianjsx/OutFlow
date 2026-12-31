@@ -360,9 +360,7 @@ function findService(lines: string[]) {
   SHOPPING:
     /\b(?:amazon|tokopedia|shopee|lazada|blibli|zalora|ebay|etsy|tiktok(?: ?shop)?)\b/i,
   ENTERTAINMENT:
-    /\b(?:netflix|spotify|disney|hbo|vidio|youtube|xxi|cgv|cinema|bioskop|concert|konser)\b/i,
-  GAMING:
-    /\b(?:playstation|nintendo|xbox|epic games|riot games|garena|codashop|unipin|razer gold|mobile legends|free fire|pubg|valorant|roblox|genshin|hoyoverse|minecraft|gaming|games?)\b/i,
+    /\b(?:netflix|spotify|disney|hbo|vidio|youtube|xxi|cgv|cinema|bioskop|concert|konser|playstation|nintendo|xbox|epic games|riot games|garena|codashop|unipin|razer gold|mobile legends|free fire|pubg|valorant|roblox|genshin|hoyoverse|minecraft|gaming|games?)\b/i,
   // "Salon mobil" is a place that cleans cars.
   LIFESTYLE:
     /\b(?:uniqlo|h&m|zara|erigo|eiger|ikea|informa|miniso|barber ?(?:shop)?|salon(?! mobil)|pangkas rambut|potong rambut|haircut|gym|fitness|yoga|pilates|spa|massage|pijat|skincare|sociolla|watsons)\b/i,
