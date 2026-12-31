@@ -52,19 +52,22 @@ export type Page<T> = {
   total: number
 }
 
-export type TransactionQuery = {
+export type TransactionFilterQuery = {
   search?: string
   category?: Category
+  paymentMethod?: string
+  withoutPaymentMethod?: "true"
   from?: string
   to?: string
   sortBy?: "date" | "amount"
   order?: "asc" | "desc"
-  page?: number
-  pageSize?: number
 }
+
+export type TransactionQuery = TransactionFilterQuery & { page?: number; pageSize?: number }
 
 // "totals" covers every matching transaction, not only this page.
 export type TransactionPage = Page<Transaction> & {
+  days: { date: string; spending: number }[] // each day on this page; empty when sorted by amount
   totals: { spending: number; income: number; largestSpending: number }
 }
 
@@ -73,9 +76,11 @@ export type CategoryTotal = { category: SpendingCategory; total: number }
 export type Summary = {
   thisMonth: number
   lastMonth: number
+  lastMonthSoFar: number // up to the same day as today
   incomeThisMonth: number
   byCategory: CategoryTotal[]
   byCategoryLastMonth: CategoryTotal[]
+  byPaymentMethod: { paymentMethod: string | null; total: number }[] // this month, largest first
   monthly: { month: string; total: number }[] // oldest first, "2026-12"
   recent: Transaction[]
 }
@@ -121,6 +126,7 @@ export type Receipt = {
   amountIdr: number | null // only for receipts in another currency
   date: string | null // "YYYY-MM-DD"
   category: Category | null
+  foundCategory: Category | null // before any correction
   transactionRef: string | null
   paymentMethod: string | null
   items: ReceiptItem[] | null

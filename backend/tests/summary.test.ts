@@ -44,6 +44,16 @@ it("has correct totals when this month is January", async () => {
   expect(summary.recent.map((t) => t.amount)).toEqual([7000, 4000, 2000, 1000, 300]);
 });
 
+it("compares with the same days of last month", async () => {
+  const { user } = await createUser();
+  await add(user.id, "2026-11-01", 1);
+  await add(user.id, "2026-11-15", 20);
+  await add(user.id, "2026-11-16", 300);
+  await add(user.id, "2026-11-30", 4000);
+  expect(await getSummary(user.id, noon("2026-12-15"))).toMatchObject({ lastMonth: 4321, lastMonthSoFar: 21 });
+  expect((await getSummary(user.id, noon("2026-12-31"))).lastMonthSoFar).toBe(4321);
+});
+
 it("leaves out transactions the user does not want to count", async () => {
   const { user } = await createUser();
   await add(user.id, "2026-12-01", 100, "SHOPPING");
@@ -71,6 +81,26 @@ it("leaves income, top-ups, transfers and Steam out of spending", async () => {
   expect(summary.monthly.at(-1)).toEqual({ month: "2026-12", total: 100 });
   expect(summary.byCategory.reduce((sum, item) => sum + item.total, 0)).toBe(100);
   expect(summary.recent).toHaveLength(5);
+});
+
+it("adds up spending per payment source", async () => {
+  const { user } = await createUser();
+  const pay = (amount: number, paymentMethod: string | null, category: Category = "OTHER", date = "2026-12-05") =>
+    createTransaction(user.id, { merchant: "Shop", amount, date, category, paymentMethod });
+  await pay(100, "BCA");
+  await pay(300, "OVO");
+  await pay(50, "ovo", "TRAVEL");
+  await pay(20, null);
+  await pay(9000, "BCA", "TOP_UP");
+  await pay(9000, "BCA", "OTHER", "2026-11-05");
+
+  const summary = await getSummary(user.id, noon("2026-12-15"));
+  expect(summary.byPaymentMethod).toEqual([
+    { paymentMethod: "OVO", total: 350 },
+    { paymentMethod: "BCA", total: 100 },
+    { paymentMethod: null, total: 20 },
+  ]);
+  expect(summary.thisMonth).toBe(470);
 });
 
 it("uses Jakarta time to decide the month", async () => {

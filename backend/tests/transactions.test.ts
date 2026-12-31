@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { db } from "../src/config/db.js";
+import { removeOldDeleted } from "../src/services/undoDelete.js";
 import { api, createUser } from "./helpers.js";
 
 const coffee = {
@@ -102,6 +103,72 @@ it("keeps where the money came from", async () => {
   // Another change keeps it.
   expect((await api.patch(path).set(auth).send({ amount: 80000 })).body.data.paymentMethod).toBe("OVO");
   expect((await api.patch(path).set(auth).send({ paymentMethod: "" })).body.data.paymentMethod).toBeNull();
+});
+
+it("undoes deleting", async () => {
+  const { auth } = await createUser();
+  const other = (await createUser()).auth;
+  const { body } = await api.post("/api/transactions").set(auth).send({ ...coffee, paymentMethod: "OVO", isExcluded: true });
+  const path = `/api/transactions/${body.data.id}`;
+  await api.post(`${path}/restore`).set(auth).expect(404); // not deleted
+  await api.delete(path).set(auth).expect(204);
+
+  await api.post(`${path}/restore`).set(other).expect(404);
+  await api.post(`${path}/restore`).expect(401);
+  const both = await Promise.all([1, 2].map(() => api.post(`${path}/restore`).set(auth)));
+  expect(both.map((res) => res.status).sort()).toEqual([200, 404]);
+  const { updatedAt, ...same } = body.data;
+  expect((await api.get(path).set(auth)).body.data).toMatchObject(same);
+
+  // It works again after a second time, but not after a day.
+  await api.delete(path).set(auth).expect(204);
+  await db.deletedTransaction.update({ where: { id: body.data.id }, data: { deletedAt: new Date(Date.now() - 86_500_000) } });
+  await removeOldDeleted();
+  await api.post(`${path}/restore`).set(auth).expect(404);
+});
+
+it("adds up the spending of each day, also when the day continues on another page", async () => {
+  const { auth } = await createUser();
+  const add = (date: string, amount: number, more = {}) =>
+    api.post("/api/transactions").set(auth).send({ ...coffee, date, amount, ...more }).expect(201);
+  await add("2026-12-30", 1);
+  await add("2026-12-30", 20);
+  await add("2026-12-30", 300, { category: "TOP_UP" });
+  await add("2026-12-30", 4000, { isExcluded: true });
+  await add("2026-12-29", 50_000, { category: "INCOME" });
+  const days = async (query: string) => (await api.get(`/api/transactions?${query}`).set(auth)).body.data.days;
+  expect(await days("")).toEqual([{ date: "2026-12-30", spending: 21 }, { date: "2026-12-29", spending: 0 }]);
+  expect(await days("pageSize=1")).toEqual([{ date: "2026-12-30", spending: 21 }]);
+  expect(await days("sortBy=amount")).toEqual([]);
+  expect(await days("search=nothing")).toEqual([]);
+});
+
+it("filters by payment source and exports every match", async () => {
+  const { auth } = await createUser();
+  const other = (await createUser()).auth;
+  const add = (paymentMethod: string | null, amount: number, who = auth) =>
+    api.post("/api/transactions").set(who).send({ ...coffee, paymentMethod, amount }).expect(201);
+  await add("OVO", 1);
+  await add("OVO", 2);
+  await add("ovo", 3);
+  await add("100%", 4);
+  await add("1000", 5);
+  await add(null, 6);
+  await add("DANA", 7, other);
+  const get = async (path: string) => (await api.get(`/api/transactions${path}`).set(auth).expect(200)).body.data;
+  const amounts = (items: { amount: number }[]) => items.map((item) => item.amount);
+
+  expect(await get("/payment-methods")).toEqual(["100%", "1000", "OVO"]);
+  expect(await get("?paymentMethod=OVO&pageSize=1")).toMatchObject({ total: 3, totals: { spending: 6 } });
+  expect(amounts((await get("?paymentMethod=100%25")).items)).toEqual([4]);
+  expect(amounts((await get("?withoutPaymentMethod=true")).items)).toEqual([6]);
+
+  expect(amounts(await get("/export?sortBy=amount&order=asc"))).toEqual([1, 2, 3, 4, 5, 6]);
+  expect(amounts(await get("/export?paymentMethod=ovo&sortBy=amount"))).toEqual([3, 2, 1]);
+  await api.get("/api/transactions/export?page=1").set(auth).expect(400);
+  await api.get("/api/transactions/export?from=2026-12-02&to=2026-12-01").set(auth).expect(400);
+  await api.get("/api/transactions/export").expect(401);
+  await api.get("/api/transactions/payment-methods").expect(401);
 });
 
 describe("bad input returns 400", () => {

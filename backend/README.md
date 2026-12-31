@@ -131,10 +131,13 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 | POST | `/api/auth/demo` | Sign in as a new demo user with made-up data. It is deleted after a day; at most 100 exist at the same time |
 | GET | `/api/auth/me` | Get my profile |
 | GET | `/api/transactions` | List my transactions |
+| GET | `/api/transactions/export` | Every matching transaction at once, for a file. The list options without `page` and `pageSize` |
+| GET | `/api/transactions/payment-methods` | The payment sources I use, for the filter |
 | GET | `/api/transactions/:id` | Get one |
 | POST | `/api/transactions` | Create |
 | PATCH | `/api/transactions/:id` | Update; send only the fields to change |
 | DELETE | `/api/transactions/:id` | Delete |
+| POST | `/api/transactions/:id/restore` | Undo deleting, also the link to its receipt. Possible for a day; after that the data is really gone |
 | GET | `/api/summary` | Get all dashboard numbers |
 | GET | `/api/gmail/connect` | Get the Google page address as `{ "url": "..." }` |
 | GET | `/api/gmail/callback` | Google sends the browser here. Do not call it yourself |
@@ -150,6 +153,7 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 | POST | `/api/gmail/receipts/confirm` | Confirm many: `{ "ids": [...] }` (at most 500) or `{ "all": true }`. Returns `{ confirmed, left }`; `left` still need your review |
 | POST | `/api/gmail/receipts/:id/confirm` | Create the transaction. Returns `{ receipt, transaction }` |
 | POST | `/api/gmail/receipts/:id/reject` | Reject it |
+| POST | `/api/gmail/receipts/:id/undo-reject` | Let it wait for review again |
 
 **Transaction fields**
 
@@ -163,11 +167,11 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 
 Any other field, including `source`, returns 400.
 
-**List options**: `category`, `from`, `to`, `search`, `sortBy` (`date` or `amount`), `order` (`asc` or `desc`), `page`, `pageSize` (at most 100). Leave an option out instead of sending it empty.
+**List options**: `category`, `paymentMethod` (capitals do not matter), `withoutPaymentMethod=true` (only where it is empty), `from`, `to`, `search`, `sortBy` (`date` or `amount`), `order` (`asc` or `desc`), `page`, `pageSize` (at most 100). Leave an option out instead of sending it empty.
 
-**List response**: `{ items, page, pageSize, total, totals }`. `totals` has `spending`, `income` and `largestSpending` for all matching transactions, not only this page.
+**List response**: `{ items, days, page, pageSize, total, totals }`. `days` is the spending for each day on this page, as `{ date, spending }`; it is empty when sorted by amount. `totals` has `spending`, `income` and `largestSpending` for all matching transactions, not only this page.
 
-**Summary**: `thisMonth` and `lastMonth` are your spending. `INCOME`, `TOP_UP`, `TRANSFER`, `STEAM` and transactions with `isExcluded` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 11 spending categories for this month, and `byCategoryLastMonth` is the same for last month. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
+**Summary**: `thisMonth` and `lastMonth` are your spending. `lastMonthSoFar` is last month up to the same day as today. `INCOME`, `TOP_UP`, `TRANSFER`, `STEAM` and transactions with `isExcluded` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 11 spending categories for this month, and `byCategoryLastMonth` is the same for last month. `byPaymentMethod` is a list of `{ paymentMethod, total }` for this month, largest first; `null` means not filled in. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
 
 **Responses**: success is `{ "data": ... }`. An error is `{ "error": { "message": "...", "details": [] } }`. For bad input, `details` lists each `field` and `message`.
 
@@ -221,6 +225,8 @@ In a sync, `foundCount` counts new emails only and `skippedCount` counts emails 
 **Privacy:** the backend saves the sender, subject and extracted fields, but never the email body. The Gmail token is encrypted. Attachments, links and remote images are never opened.
 
 **Bank emails:** BCA's "Internet Transaction Journal" is included. When the bank calls it a transfer, the category is `TRANSFER`, also to another person. A virtual account of an e-wallet is `TOP_UP`. QRIS payments, and virtual accounts of a shop that the rules know, are normal purchases. Add other banks to `BANK_EMAILS` in `src/config/gmail.ts`.
+
+**Remembered categories:** when you correct the category of a receipt, or of a transaction that came from one, later emails from the same shop get your category (`CategoryChoice`). The shop name must be the same, except for capitals and punctuation. A choice only replaces the category that the rules found that time, so correcting a Grab ride does not change Grab food. Choosing the found category again removes the choice.
 
 **Where to change things:** the search words are in `src/config/gmail.ts`. After changing them, disconnect and connect Gmail again. Otherwise the next sync only looks at new emails, not at the last 90 days. The reading rules are in `src/services/gmail/extractReceipt.ts`. After changing them, click **Read again** under **Email Integration** to correct the receipts that still wait, and the category of confirmed ones that were `OTHER` or that belong in a newer category (`NEWER_CATEGORIES` in `syncService.ts`). To use another extractor, implement `ReceiptExtractor` and change one line in `syncService.ts`.
 

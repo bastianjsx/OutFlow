@@ -1,6 +1,7 @@
 "use client"
 
 import { useCallback, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { ArrowLeftIcon } from "lucide-react"
 import { ErrorState } from "@/components/error-state"
 import { LinkButton } from "@/components/link-button"
@@ -17,10 +18,11 @@ import type { Receipt } from "@/lib/types"
 export function ReceiptPageClient({ id }: { id: string }) {
   const load = useCallback(() => api.getReceipt(id), [id])
   const { data, error, reload } = useLoad(load)
+  const params = useSearchParams()
 
   return (
     <div className="mx-auto w-full max-w-3xl space-y-4">
-      <LinkButton href="/receipts" variant="ghost" size="sm">
+      <LinkButton href={params.size > 0 ? `/receipts?${params}` : "/receipts"} variant="ghost" size="sm">
         <ArrowLeftIcon aria-hidden />
         All receipts
       </LinkButton>

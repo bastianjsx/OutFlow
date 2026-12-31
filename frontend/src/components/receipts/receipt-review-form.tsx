@@ -1,7 +1,7 @@
 "use client"
 
 import { useState } from "react"
-import { useRouter } from "next/navigation"
+import { useRouter, useSearchParams } from "next/navigation"
 import { Loader2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { CategorySelect } from "@/components/category"
@@ -9,13 +9,14 @@ import { ConfirmDialog } from "@/components/confirm-dialog"
 import { Field, WarningText } from "@/components/field"
 import { CurrencySelect } from "@/components/receipts/currency-select"
 import { DuplicateComparison } from "@/components/receipts/duplicate-comparison"
+import { RupiahInput } from "@/components/rupiah-input"
 import { useSession } from "@/components/session-provider"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { api, ApiError, errorMessage } from "@/lib/api"
-import { parseForeignAmount, parseRupiah } from "@/lib/format"
+import { groupDigits, parseForeignAmount, parseRupiah } from "@/lib/format"
 import { getWarning, getWarnings, type ReceiptField } from "@/lib/receipts"
 import type { Category, Receipt, ReceiptChanges } from "@/lib/types"
 
@@ -29,11 +30,20 @@ type FormValues = {
   description: string
 }
 
+// Whole numbers get dots, "35.000". Others stay as they are, so you can see what is wrong.
+const showRupiah = (amount: number | string) =>
+  /^\d+$/.test(String(amount)) ? groupDigits(String(amount)) : String(amount)
+
 const toForm = (receipt: Receipt): FormValues => ({
   merchant: receipt.merchant ?? "",
-  amount: receipt.amount === null ? "" : String(receipt.amount),
+  amount:
+    receipt.amount === null
+      ? ""
+      : receipt.currency === "IDR"
+        ? showRupiah(receipt.amount)
+        : String(receipt.amount),
   currency: receipt.currency,
-  amountIdr: receipt.amountIdr === null ? "" : String(receipt.amountIdr),
+  amountIdr: receipt.amountIdr === null ? "" : showRupiah(receipt.amountIdr),
   date: receipt.date ?? "",
   category: receipt.category,
   description: receipt.description ?? "",
@@ -46,14 +56,14 @@ function validate(form: FormValues): Record<string, string> {
   const amountError =
     isForeign(form)
       ? !parseForeignAmount(form.amount) && "Please enter an amount with a dot, for example 10.99."
-      : !parseRupiah(form.amount) && "Please enter whole rupiah, for example 35000."
+      : !parseRupiah(form.amount) && "Please enter whole rupiah, for example 35.000."
   return {
     ...(!form.merchant.trim() && { merchant: "Please enter a shop or person." }),
     ...(amountError && { amount: amountError }),
     ...(!form.currency && { currency: "Please choose a currency." }),
     ...(isForeign(form) &&
       !parseRupiah(form.amountIdr) && {
-        amountIdr: "Please enter the amount in whole rupiah, for example 35000.",
+        amountIdr: "Please enter the amount in whole rupiah, for example 35.000.",
       }),
     ...(!form.date && { date: "Please choose a date." }),
     ...(!form.category && { category: "Please choose a category." }),
@@ -84,11 +94,13 @@ export function ReceiptReviewForm({
   onChange: (receipt: Receipt) => void
 }) {
   const router = useRouter()
-  const { refreshPendingCount } = useSession()
+  const params = useSearchParams()
+  const { pendingCount, refreshPendingCount } = useSession()
   const [form, setForm] = useState(() => toForm(receipt))
   const [errors, setErrors] = useState<Record<string, string>>({})
-  const [busy, setBusy] = useState<"save" | "confirm" | null>(null)
-  const [question, setQuestion] = useState<"duplicate" | "reject" | null>(null)
+  const [busy, setBusy] = useState<"save" | "confirm" | "next" | "reject" | null>(null)
+  // Asks if a possible duplicate must be saved, and remembers which button you clicked.
+  const [question, setQuestion] = useState<"confirm" | "next" | null>(null)
 
   const set = (changes: Partial<FormValues>) => setForm((old) => ({ ...old, ...changes }))
   const saved = toForm(receipt)
@@ -96,6 +108,14 @@ export function ReceiptReviewForm({
     (name) => form[name] !== saved[name]
   )
   const warningsFor = (field: ReceiptField) => getWarnings(receipt.flags, field)
+  const categoryHint = !receipt.foundCategory
+    ? undefined
+    : form.category !== receipt.category
+      ? "Later emails like this from the same shop get this category too."
+      : receipt.category !== receipt.foundCategory
+        ? "Outflow remembered this from your earlier choice for this shop."
+        : undefined
+  const hasMore = (pendingCount ?? 0) > 1
   const isDuplicate = receipt.flags.includes("POSSIBLE_DUPLICATE")
   const otherWarnings = warningsFor("receipt").filter(
     (message) => message !== getWarning("POSSIBLE_DUPLICATE").message
@@ -129,7 +149,7 @@ export function ReceiptReviewForm({
     return updated
   }
 
-  async function save(type: "save" | "confirm") {
+  async function save(type: "save" | "confirm" | "next") {
     const problems = validate(form)
     setErrors(problems)
     if (Object.keys(problems).length > 0) return
@@ -137,37 +157,73 @@ export function ReceiptReviewForm({
     setBusy(type)
     try {
       const updated = await saveChanges()
-      if (type === "confirm" && !updated.flags.includes("POSSIBLE_DUPLICATE")) {
-        await confirm()
-        return // stay busy until the list opens
-      }
       if (type === "save") toast.success("Changes saved")
-      else setQuestion("duplicate")
+      else if (updated.flags.includes("POSSIBLE_DUPLICATE")) setQuestion(type)
+      else {
+        await confirm(type)
+        return // stay busy until the other page opens
+      }
     } catch (failure) {
       await showFailure(failure)
     }
     setBusy(null)
   }
 
-  async function confirm() {
+  async function confirm(type: "confirm" | "next") {
+    const nextId = type === "next" ? await findNext() : null // while this one is still in the list
     await api.confirmReceipt(receipt.id)
     toast.success("Saved as a transaction")
-    closePage()
+    if (!nextId) return closePage()
+    setBusy("next")
+    refreshPendingCount()
+    // "replace", so "Back" goes to the list and not to every receipt you did.
+    router.replace(`/receipts/${nextId}${params.size > 0 ? `?${params}` : ""}`)
+  }
+
+  // The one below this receipt in the list. After the last one, start at the top.
+  async function findNext() {
+    const order = params.get("order") === "asc" ? "asc" : "desc"
+    const { items } = await api.listReceipts({ status: "PENDING_REVIEW", order, pageSize: 100 })
+    const index = items.findIndex((item) => item.id === receipt.id)
+    const others = [...items.slice(index + 1), ...items.slice(0, Math.max(index, 0))]
+    return others[0]?.id ?? null
   }
 
   async function reject() {
-    await api.rejectReceipt(receipt.id)
-    toast.success("Receipt rejected")
+    setBusy("reject")
+    try {
+      await api.rejectReceipt(receipt.id)
+    } catch (failure) {
+      await showFailure(failure)
+      setBusy(null)
+      return
+    }
+    toast.success("Receipt rejected", {
+      duration: 8000,
+      action: { label: "Undo", onClick: undoReject },
+    })
     closePage()
   }
 
-  function closePage() {
-    setBusy("confirm") // no more clicks while the list opens
-    refreshPendingCount()
-    router.push("/receipts")
+  // Opens the receipt again, so you can continue with it.
+  async function undoReject() {
+    try {
+      await api.undoReject(receipt.id)
+      refreshPendingCount()
+      router.push(`/receipts/${receipt.id}`)
+    } catch (failure) {
+      toast.error(errorMessage(failure))
+    }
   }
 
-  // The questions show their own errors, except when somebody already reviewed the receipt.
+  function closePage() {
+    setBusy((old) => old ?? "confirm") // no more clicks while the list opens
+    refreshPendingCount()
+    // This receipt is gone, so its page in the list may be gone too. Start at the first page.
+    router.push(params.get("order") === "asc" ? "/receipts?order=asc" : "/receipts")
+  }
+
+  // The question shows its own errors, except when somebody already reviewed the receipt.
   async function answer(action: () => Promise<void>) {
     try {
       await action()
@@ -221,15 +277,19 @@ export function ReceiptReviewForm({
                 warnings={warningsFor("amount")}
                 error={errors.amount}
               >
-                {(props) => (
-                  <Input
-                    {...props}
-                    value={form.amount}
-                    inputMode="decimal"
-                    autoComplete="off"
-                    onChange={(event) => set({ amount: event.target.value })}
-                  />
-                )}
+                {(props) =>
+                  form.currency === "IDR" ? (
+                    <RupiahInput {...props} value={form.amount} onChange={(amount) => set({ amount })} />
+                  ) : (
+                    <Input
+                      {...props}
+                      value={form.amount}
+                      inputMode="decimal"
+                      autoComplete="off"
+                      onChange={(event) => set({ amount: event.target.value })}
+                    />
+                  )
+                }
               </Field>
               <Field
                 id="currency"
@@ -241,7 +301,14 @@ export function ReceiptReviewForm({
                   <CurrencySelect
                     {...props}
                     value={form.currency}
-                    onChange={(currency) => set({ currency })}
+                    onChange={(currency) => {
+                      // "35.000" is 35000 in rupiah. In dollars the dot starts the cents.
+                      const plain =
+                        form.currency === "IDR"
+                          ? String(parseRupiah(form.amount) ?? form.amount)
+                          : form.amount
+                      set({ currency, amount: currency === "IDR" ? showRupiah(plain) : plain })
+                    }}
                   />
                 )}
               </Field>
@@ -254,12 +321,10 @@ export function ReceiptReviewForm({
                   className="sm:col-span-2"
                 >
                   {(props) => (
-                    <Input
+                    <RupiahInput
                       {...props}
                       value={form.amountIdr}
-                      inputMode="numeric"
-                      autoComplete="off"
-                      onChange={(event) => set({ amountIdr: event.target.value })}
+                      onChange={(amountIdr) => set({ amountIdr })}
                     />
                   )}
                 </Field>
@@ -278,6 +343,7 @@ export function ReceiptReviewForm({
               <Field
                 id="category"
                 label="Category"
+                hint={categoryHint}
                 warnings={warningsFor("category")}
                 error={errors.category}
               >
@@ -313,8 +379,9 @@ export function ReceiptReviewForm({
                 variant="destructive"
                 className="sm:mr-auto"
                 disabled={busy !== null}
-                onClick={() => setQuestion("reject")}
+                onClick={reject}
               >
+                {busy === "reject" && <Loader2Icon aria-hidden className="animate-spin" />}
                 Reject
               </Button>
               <Button
@@ -326,31 +393,32 @@ export function ReceiptReviewForm({
                 {busy === "save" && <Loader2Icon aria-hidden className="animate-spin" />}
                 Save changes
               </Button>
-              <Button type="submit" disabled={busy !== null}>
+              <Button
+                type="submit"
+                variant={hasMore ? "outline" : "default"}
+                disabled={busy !== null}
+              >
                 {busy === "confirm" && <Loader2Icon aria-hidden className="animate-spin" />}
                 Confirm
               </Button>
+              {hasMore && (
+                <Button type="button" disabled={busy !== null} onClick={() => save("next")}>
+                  {busy === "next" && <Loader2Icon aria-hidden className="animate-spin" />}
+                  Confirm and next
+                </Button>
+              )}
             </div>
           </form>
         </CardContent>
       </Card>
 
       <ConfirmDialog
-        open={question === "duplicate"}
+        open={question !== null}
         onOpenChange={(open) => !open && setQuestion(null)}
         title="Save it anyway?"
         description="This may already be saved. If you confirm, you may count the same purchase twice."
         confirmLabel="Yes, save it"
-        onConfirm={() => answer(confirm)}
-      />
-      <ConfirmDialog
-        open={question === "reject"}
-        onOpenChange={(open) => !open && setQuestion(null)}
-        title="Reject this receipt?"
-        description="It will not become a transaction. You cannot undo this."
-        confirmLabel="Reject"
-        isDestructive
-        onConfirm={() => answer(reject)}
+        onConfirm={() => answer(() => confirm(question ?? "confirm"))}
       />
     </>
   )

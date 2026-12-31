@@ -12,37 +12,27 @@ import {
   SelectValue,
 } from "@/components/ui/select"
 import { CATEGORY_OPTIONS } from "@/lib/categories"
-import type { Category } from "@/lib/types"
-
-export type Filters = {
-  search: string
-  category: Category | "all"
-  from: string
-  to: string
-  sort: "date-desc" | "date-asc" | "amount-desc" | "amount-asc"
-}
-
-export const NO_FILTERS: Filters = { search: "", category: "all", from: "", to: "", sort: "date-desc" }
-
-const SORT_OPTIONS: { value: Filters["sort"]; label: string }[] = [
-  { value: "date-desc", label: "Newest first" },
-  { value: "date-asc", label: "Oldest first" },
-  { value: "amount-desc", label: "Highest amount" },
-  { value: "amount-asc", label: "Lowest amount" },
-]
-
-export function hasFilters({ search, category, from, to }: Filters) {
-  return search.trim() !== "" || category !== "all" || from !== "" || to !== ""
-}
+import { getDatePresets, hasFilters, NO_FILTERS, SORT_OPTIONS, type Filters } from "@/lib/filters"
 
 export function TransactionFilters({
   filters,
+  paymentMethods,
   onChange,
 }: {
   filters: Filters
+  paymentMethods: string[]
   onChange: (filters: Filters) => void
 }) {
   const set = (changes: Partial<Filters>) => onChange({ ...filters, ...changes })
+  const { paidWith } = filters
+  // The chosen one is always in the list, also while the list loads.
+  const names =
+    paidWith && !paymentMethods.includes(paidWith) ? [paidWith, ...paymentMethods] : paymentMethods
+  const paidWithOptions = [
+    { value: null, label: "All sources" },
+    ...names.map((name) => ({ value: name, label: name })),
+    { value: "", label: "Not filled in" },
+  ]
 
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -54,7 +44,7 @@ export function TransactionFilters({
         <Input
           type="search"
           aria-label="Search transactions"
-          placeholder="Search shop, description or OVO, BCA…"
+          placeholder="Search shop or description…"
           maxLength={200}
           value={filters.search}
           onChange={(event) => set({ search: event.target.value })}
@@ -82,6 +72,23 @@ export function TransactionFilters({
       </Select>
 
       <Select
+        items={paidWithOptions}
+        value={paidWith}
+        onValueChange={(value) => set({ paidWith: value })}
+      >
+        <SelectTrigger aria-label="Paid with" className="max-w-44 data-placeholder:text-foreground">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent alignItemWithTrigger={false} className="max-h-[min(15rem,var(--available-height))]">
+          {paidWithOptions.map((option) => (
+            <SelectItem key={option.label} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+
+      <Select
         items={SORT_OPTIONS}
         value={filters.sort}
         onValueChange={(sort) => sort && set({ sort })}
@@ -98,6 +105,23 @@ export function TransactionFilters({
         </SelectContent>
       </Select>
 
+      {/* Starts a new line. */}
+      <div className="hidden basis-full lg:block" />
+      <div role="group" aria-label="Dates" className="flex gap-1.5">
+        {getDatePresets().map(({ label, from, to }) => {
+          const isOn = filters.from === from && filters.to === to
+          return (
+            <Button
+              key={label}
+              variant={isOn ? "secondary" : "outline"}
+              aria-pressed={isOn}
+              onClick={() => set(isOn ? { from: "", to: "" } : { from, to })}
+            >
+              {label}
+            </Button>
+          )
+        })}
+      </div>
       <div className="grid w-full grid-cols-2 gap-2 text-sm text-muted-foreground sm:flex sm:w-auto">
         <label className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-1.5">
           From

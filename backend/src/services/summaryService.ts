@@ -8,16 +8,16 @@ const SPENDING_CATEGORIES = Object.values(Category).filter((item) => !NOT_SPENDI
 
 // "now" can be passed in, so tests can check any month.
 export async function getSummary(userId: string, now = new Date()) {
-  const { year, month } = currentMonthInJakarta(now);
+  const { year, month, day } = todayInJakarta(now);
 
   // First day of a month. Date.UTC handles year changes: month 0 becomes December last year.
   const firstDay = (monthNumber: number) => new Date(Date.UTC(year, monthNumber - 1, 1));
   const monthKey = (date: Date) => date.toISOString().slice(0, 7); // "2026-12"
 
   const [dailyTotals, recent] = await Promise.all([
-    // The database adds up amounts per day and category. We combine them into months below.
+    // The database adds up amounts per day, category and payment source. We combine them below.
     db.transaction.groupBy({
-      by: ["date", "category"],
+      by: ["date", "category", "paymentMethod"],
       where: {
         userId,
         isExcluded: false,
@@ -48,6 +48,15 @@ export async function getSummary(userId: string, now = new Date()) {
       total: total(rows.filter((row) => row.category === category)),
     }));
 
+  // "ovo" and "OVO" are the same source. It gets the spelling of its largest amount.
+  const perPaymentMethod = new Map<string | undefined, { paymentMethod: string | null; total: number }>();
+  for (const row of [...thisMonthRows].sort((a, b) => (b._sum.amount ?? 0) - (a._sum.amount ?? 0))) {
+    const key = row.paymentMethod?.toLowerCase();
+    const item = perPaymentMethod.get(key) ?? { paymentMethod: row.paymentMethod, total: 0 };
+    item.total += row._sum.amount ?? 0;
+    perPaymentMethod.set(key, item);
+  }
+
   // Oldest month first, this month last.
   const monthly = Array.from({ length: MONTHS_SHOWN }, (_, index) => {
     const key = monthKey(firstDay(month - MONTHS_SHOWN + 1 + index));
@@ -57,22 +66,26 @@ export async function getSummary(userId: string, now = new Date()) {
   return {
     thisMonth: total(thisMonthRows),
     lastMonth: monthly[MONTHS_SHOWN - 2].total,
+    // Up to the same day, to compare a month that is not finished yet.
+    lastMonthSoFar: total(lastMonthRows.filter((row) => row.date.getUTCDate() <= day)),
     incomeThisMonth: total(
       dailyTotals.filter((row) => row.category === "INCOME" && isThisMonth(row)),
     ),
     byCategory: perCategory(thisMonthRows),
     byCategoryLastMonth: perCategory(lastMonthRows),
+    byPaymentMethod: [...perPaymentMethod.values()].sort((a, b) => b.total - a.total),
     monthly,
     recent: recent.map(toTransactionResponse),
   };
 }
 
-function currentMonthInJakarta(now: Date) {
+function todayInJakarta(now: Date) {
   const parts = new Intl.DateTimeFormat("en-US", {
     timeZone: "Asia/Jakarta",
     year: "numeric",
     month: "numeric",
+    day: "numeric",
   }).formatToParts(now);
   const read = (type: string) => Number(parts.find((part) => part.type === type)?.value);
-  return { year: read("year"), month: read("month") };
+  return { year: read("year"), month: read("month"), day: read("day") };
 }

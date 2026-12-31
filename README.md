@@ -9,9 +9,9 @@ Outflow is a personal expense tracker. It shows where your money goes each month
 ## What it does
 
 - **Dashboard:** spending this month and last month, income, the top category, and a chart of the last 6 months.
-- **Transactions:** add, edit, delete, search, filter and sort. Amounts are in rupiah.
+- **Transactions:** add, edit, delete, search, filter and sort, also by how you paid (BCA, OVO, GoPay). Export them to Excel or CSV. Amounts are in rupiah.
 - **Receipts from Gmail:** Outflow finds receipt emails and reads the shop, amount, date and category. You check them one by one or confirm many at once. What you do not review within 7 days is confirmed automatically, except possible duplicates and receipts with missing details.
-- **Analytics:** spending per category, compared with last month.
+- **Analytics:** spending per category, compared with last month, and spending per payment source.
 - **Daily sync:** new receipts are collected every morning.
 
 Money that is not spending, such as income, e-wallet top-ups and bank transfers, is kept out of the spending totals. So are Steam purchases and every transaction you mark as "Don't count".

@@ -5,6 +5,7 @@ import { db } from "../../config/db.js";
 import { gmailConfig, RECEIPT_QUERY } from "../../config/gmail.js";
 import { Prisma, type Category, type GmailConnection, type GmailSync } from "../../generated/prisma/client.js";
 import { AppError } from "../../middleware/errorHandler.js";
+import { findChoice } from "./categoryChoices.js";
 import { decodeMessage } from "./decodeMessage.js";
 import { findDuplicate } from "./duplicates.js";
 import { ruleExtractor } from "./extractReceipt.js";
@@ -362,7 +363,8 @@ async function updateConfirmedCategory(gmail: GmailApi, receipt: ConfirmedReceip
 
   try {
     const email = decodeMessage(message);
-    const found = validateReceipt(await extractor.extract(email), email).category;
+    const { merchant: foundMerchant, category: foundCategory } = validateReceipt(await extractor.extract(email), email);
+    const found = (await findChoice(db, { userId, foundMerchant, foundCategory })) ?? foundCategory;
     const isBetter = old === "OTHER" ? found !== "OTHER" : NEWER_CATEGORIES[old]?.includes(found);
     if (!isBetter) {
       await db.importedReceipt.updateMany({ where: { id }, data: { updatedAt: new Date() } }); // is read now
@@ -376,7 +378,7 @@ async function updateConfirmedCategory(gmail: GmailApi, receipt: ConfirmedReceip
       });
       if (changed === 0) return;
       const solved = flags.filter((flag) => flag !== "UNCERTAIN_CATEGORY");
-      await tx.importedReceipt.updateMany({ where: { id }, data: { category: found, flags: solved } });
+      await tx.importedReceipt.updateMany({ where: { id }, data: { category: found, foundMerchant, foundCategory, flags: solved } });
     });
     return "importedCount";
   } catch (error) {
@@ -401,8 +403,13 @@ async function readReceipt(
 ) {
   const email = decodeMessage(message);
   const { items, date, amount, ...draft } = validateReceipt(await extractor.extract(email), email);
+  const found = { foundMerchant: draft.merchant, foundCategory: draft.category };
+  const choice = await findChoice(db, { userId: owner.userId, ...found });
   const receipt = {
     ...draft,
+    ...found,
+    category: choice ?? draft.category,
+    flags: choice ? draft.flags.filter((flag) => flag !== "UNCERTAIN_CATEGORY") : draft.flags,
     sender: hideCardNumbers(email.senderAddress).slice(0, 300),
     subject: hideCardNumbers(email.subject).slice(0, 500),
     receivedAt: email.receivedAt,

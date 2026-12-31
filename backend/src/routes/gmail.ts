@@ -19,6 +19,7 @@ import {
   getReceipt,
   listReceipts,
   rejectReceipt,
+  undoReject,
   updateReceipt,
 } from "../services/gmail/receiptService.js";
 import { getLatestSync, startSync } from "../services/gmail/syncService.js";
@@ -153,6 +154,10 @@ gmailRouter.patch("/receipts/:id", async (req, res) => {
 
 gmailRouter.post("/receipts/:id/confirm", async (req, res) => {
   res.status(201).json({ data: await confirmReceipt(currentUser(res).id, req.params.id) });
+});
+
+gmailRouter.post("/receipts/:id/undo-reject", async (req, res) => {
+  res.json({ data: await undoReject(currentUser(res).id, req.params.id) });
 });
 
 gmailRouter.post("/receipts/:id/reject", async (req, res) => {

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Loader2Icon } from "lucide-react"
 import { CategorySelect } from "@/components/category"
 import { Field } from "@/components/field"
+import { RupiahInput } from "@/components/rupiah-input"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
 import {
@@ -18,7 +19,7 @@ import { Input } from "@/components/ui/input"
 import { Textarea } from "@/components/ui/textarea"
 import { api, ApiError, errorMessage } from "@/lib/api"
 import { isNeverCounted } from "@/lib/categories"
-import { parseRupiah, today } from "@/lib/format"
+import { groupDigits, parseRupiah, today } from "@/lib/format"
 import type { Category, Transaction } from "@/lib/types"
 
 // Suggestions only. You can type any other name.
@@ -36,7 +37,7 @@ export function TransactionFormDialog({
   onSaved: () => void
 }) {
   const [merchant, setMerchant] = useState(transaction?.merchant ?? "")
-  const [amount, setAmount] = useState(transaction ? String(transaction.amount) : "")
+  const [amount, setAmount] = useState(transaction ? groupDigits(String(transaction.amount)) : "")
   const [date, setDate] = useState(transaction?.date ?? today())
   const [category, setCategory] = useState<Category | null>(transaction?.category ?? null)
   const [description, setDescription] = useState(transaction?.description ?? "")
@@ -53,7 +54,7 @@ export function TransactionFormDialog({
     if (!merchant.trim() || !rupiah || !date || !category) {
       setErrors({
         ...(!merchant.trim() && { merchant: "Please enter a shop or person." }),
-        ...(!rupiah && { amount: "Please enter whole rupiah, for example 35000." }),
+        ...(!rupiah && { amount: "Please enter whole rupiah, for example 35.000." }),
         ...(!date && { date: "Please choose a date." }),
         ...(!category && { category: "Please choose a category." }),
       })
@@ -111,14 +112,7 @@ export function TransactionFormDialog({
           <div className="grid gap-4 sm:grid-cols-2">
             <Field id="amount" label="Amount (Rp)" error={errors.amount}>
               {(props) => (
-                <Input
-                  {...props}
-                  value={amount}
-                  inputMode="numeric"
-                  autoComplete="off"
-                  placeholder="35000"
-                  onChange={(event) => setAmount(event.target.value)}
-                />
+                <RupiahInput {...props} value={amount} onChange={setAmount} />
               )}
             </Field>
             <Field id="date" label="Date" error={errors.date}>
@@ -133,7 +127,16 @@ export function TransactionFormDialog({
               )}
             </Field>
           </div>
-          <Field id="category" label="Category" error={errors.category}>
+          <Field
+            id="category"
+            label="Category"
+            hint={
+              transaction?.source === "EMAIL" && category !== transaction.category
+                ? "Later emails like this from the same shop get this category too."
+                : undefined
+            }
+            error={errors.category}
+          >
             {(props) => <CategorySelect {...props} value={category} onChange={setCategory} />}
           </Field>
           <Field id="paymentMethod" label="Paid with" isOptional error={errors.paymentMethod}>

@@ -10,7 +10,7 @@ import {
 import { ReceiptsToReview } from "@/components/dashboard/receipts-to-review"
 import { RecentTransactions } from "@/components/dashboard/recent-transactions"
 import { SpendingChart } from "@/components/dashboard/spending-chart"
-import { ErrorState } from "@/components/error-state"
+import { ErrorState, RefreshFailed } from "@/components/error-state"
 import { LinkButton } from "@/components/link-button"
 import { CardSkeleton, RowsSkeleton, StatsSkeleton } from "@/components/skeletons"
 import { StatCards } from "@/components/stat-cards"
@@ -37,6 +37,7 @@ export function DashboardPageClient() {
         </>
       ) : (
         <>
+          <RefreshFailed error={summary.refreshError} onRetry={summary.reload} />
           <SummaryCards summary={summary.data} />
           <div className="grid gap-4 xl:grid-cols-3">
             <div className="min-w-0 xl:col-span-2">
@@ -61,6 +62,7 @@ function SummaryCards({ summary }: { summary: Summary }) {
         {
           label: "Spent this month",
           value: formatMoney(thisMonth),
+          note: compare(thisMonth, summary.lastMonthSoFar),
           icon: ArrowUpRightIcon,
           tone: "out",
         },
@@ -80,6 +82,14 @@ function SummaryCards({ summary }: { summary: Summary }) {
       ]}
     />
   )
+}
+
+// With the same days of last month. The whole month would make every new month look cheap.
+function compare(thisMonth: number, lastMonthSoFar: number) {
+  if (lastMonthSoFar === 0) return undefined
+  const percent = Math.round((thisMonth / lastMonthSoFar - 1) * 100)
+  if (percent === 0) return "Same as this time last month"
+  return `${Math.abs(percent).toLocaleString("id-ID")}% ${percent < 0 ? "less" : "more"} than this time last month`
 }
 
 function ConnectGmailCard() {

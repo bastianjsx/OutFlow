@@ -303,6 +303,82 @@ describe("read again", () => {
   });
 });
 
+describe("remembered categories", () => {
+  const from = (id: string, shop: string, more = "") =>
+    receipt(id, "Your receipt", `Merchant: ${shop}\nDate: 2026-12-10\nTotal: Rp ${id.length}.000\n${more}`);
+  const byId = async (auth: Auth) => {
+    const all: { id: string; gmailMessageId: string; category: string; flags: string[]; transactionId: string }[] =
+      (await list(auth, "?pageSize=100")).items;
+    return Object.fromEntries(all.map((item) => [item.gmailMessageId, item]));
+  };
+  async function importMore(auth: Auth, ...messages: FakeGoogle["messages"]) {
+    google.messages = messages;
+    await sync(auth);
+    return byId(auth);
+  }
+
+  it("uses a corrected category for later receipts from the same shop", async () => {
+    const { auth } = await connectedUser();
+    const first = await importMore(auth, from("a", "Toko Makmur"));
+    expect(first.a).toMatchObject({ category: "OTHER", foundCategory: "OTHER", flags: ["UNCERTAIN_CATEGORY"] });
+    // The new name is only for you. The next email still says "Toko Makmur".
+    await api.patch(`/api/gmail/receipts/${first.a.id}`).set(auth).send({ merchant: "Makmur", category: "GROCERIES" }).expect(200);
+
+    const later = await importMore(auth, from("bb", "TOKO MAKMUR."), from("ccc", "Toko Lain"));
+    expect(later.bb).toMatchObject({ category: "GROCERIES", foundCategory: "OTHER", flags: [] });
+    expect(later.ccc.category).toBe("OTHER");
+
+    // Nobody else gets it.
+    const other = (await connectedUser()).auth;
+    expect((await importMore(other, from("bb", "Toko Makmur"))).bb.category).toBe("OTHER");
+
+    // Another choice replaces it, and the found category removes it.
+    await api.patch(`/api/gmail/receipts/${later.bb.id}`).set(auth).send({ category: "SHOPPING" }).expect(200);
+    const third = await importMore(auth, from("dddd", "Toko Makmur"));
+    expect(third.dddd.category).toBe("SHOPPING");
+    await api.patch(`/api/gmail/receipts/${third.dddd.id}`).set(auth).send({ category: "OTHER" }).expect(200);
+    expect((await importMore(auth, from("eeeee", "Toko Makmur"))).eeeee.category).toBe("OTHER");
+  });
+
+  it("learns from transactions, but only when the category changes", async () => {
+    const { auth } = await connectedUser();
+    const { a } = await importMore(auth, from("a", "Toko Makmur"));
+    const { body } = await api.post(`/api/gmail/receipts/${a.id}/confirm`).set(auth).expect(201);
+    const path = `/api/transactions/${body.data.transaction.id}`;
+    await api.patch(path).set(auth).send({ amount: 5, category: "OTHER" }).expect(200);
+    expect((await importMore(auth, from("bb", "Toko Makmur"))).bb.flags).toEqual(["UNCERTAIN_CATEGORY"]);
+    await api.patch(path).set(auth).send({ category: "GROCERIES" }).expect(200);
+    expect((await importMore(auth, from("ccc", "Toko Makmur"))).ccc.category).toBe("GROCERIES");
+  });
+
+  it("keeps the other services of the same shop", async () => {
+    const { auth } = await connectedUser();
+    const ride = "Vehicle type: GrabBike", food = "Hope you enjoyed your food";
+    const { a, bb } = await importMore(auth, from("a", "Grab", ride), from("bb", "Grab", food));
+    expect([a.category, bb.category]).toEqual(["TRANSPORTATION", "FOOD_BEVERAGE"]);
+    await api.patch(`/api/gmail/receipts/${a.id}`).set(auth).send({ category: "TRAVEL" }).expect(200);
+    const later = await importMore(auth, from("ccc", "Grab", ride), from("dddd", "Grab", food));
+    expect([later.ccc.category, later.dddd.category]).toEqual(["TRAVEL", "FOOD_BEVERAGE"]);
+  });
+
+  it("Read again uses it for receipts that wait or were confirmed without a category", async () => {
+    const { auth } = await connectedUser();
+    const messages = [from("a", "Toko Makmur"), from("bb", "Toko Makmur"), from("ccc", "Toko Makmur")];
+    const { a, bb } = await importMore(auth, ...messages);
+    await api.post(`/api/gmail/receipts/${bb.id}/confirm`).set(auth).expect(201);
+    await api.patch(`/api/gmail/receipts/${a.id}`).set(auth).send({ category: "GROCERIES" }).expect(200);
+    await api.post("/api/gmail/receipts/read-again").set(auth).expect(202);
+    await vi.waitFor(async () => {
+      const { body } = await api.get("/api/gmail/sync-status").set(auth);
+      expect(body.data.status).toBe("COMPLETED");
+    }, { timeout: 8000, interval: 20 });
+    const after = await byId(auth);
+    expect([after.bb.category, after.ccc.category]).toEqual(["GROCERIES", "GROCERIES"]);
+    const saved = (await api.get(`/api/transactions/${after.bb.transactionId}`).set(auth)).body.data;
+    expect(saved.category).toBe("GROCERIES");
+  });
+});
+
 describe("review", () => {
   async function importOne(message = coffee()) {
     const { user, auth } = await connectedUser();
@@ -336,6 +412,21 @@ describe("review", () => {
     await api.delete(`/api/transactions/${transaction.id}`).set(auth).expect(204);
     expect((await api.get(path).set(auth)).body.data).toMatchObject({ status: "CONFIRMED", transactionId: null });
     expect(await sync(auth)).toMatchObject({ foundCount: 0 });
+
+    // Undo also brings back the link.
+    await api.post(`/api/transactions/${transaction.id}/restore`).set(auth).expect(200);
+    expect((await api.get(path).set(auth)).body.data.transactionId).toBe(transaction.id);
+    expect((await transactions(auth))[0]).toMatchObject({ source: "EMAIL", merchant: "Starbucks" });
+  });
+
+  it("undoes rejecting, but never opens a confirmed receipt again", async () => {
+    const { auth, path } = await importOne();
+    await api.post(`${path}/undo-reject`).set(auth).expect(409);
+    await api.post(`${path}/reject`).set(auth).expect(200);
+    await api.post(`${path}/undo-reject`).set((await createUser()).auth).expect(404);
+    expect((await api.post(`${path}/undo-reject`).set(auth).expect(200)).body.data.status).toBe("PENDING_REVIEW");
+    await api.post(`${path}/confirm`).set(auth).expect(201);
+    await api.post(`${path}/undo-reject`).set(auth).expect(409);
   });
 
   it("saves where the money came from", async () => {

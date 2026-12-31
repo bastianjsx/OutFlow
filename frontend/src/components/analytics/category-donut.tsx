@@ -1,5 +1,7 @@
 "use client"
 
+import Link from "next/link"
+import { useRouter } from "next/navigation"
 import { Pie, PieChart } from "recharts"
 import { CategoryDot } from "@/components/category"
 import { EmptyState } from "@/components/empty-state"
@@ -11,19 +13,17 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart"
 import { CATEGORIES } from "@/lib/categories"
+import { transactionsLink } from "@/lib/filters"
 import { formatMoney } from "@/lib/format"
-import type { CategoryTotal } from "@/lib/types"
+import type { Category, Summary } from "@/lib/types"
 
 // Only our own fixed category codes go in here, never text from an email.
 const chartConfig: ChartConfig = CATEGORIES
 
-export function CategoryDonut({
-  byCategory,
-  total,
-}: {
-  byCategory: CategoryTotal[]
-  total: number
-}) {
+export function CategoryDonut({ summary }: { summary: Summary }) {
+  const router = useRouter()
+  const { byCategory, thisMonth, monthly } = summary
+  const toLink = (category: Category) => transactionsLink(monthly[monthly.length - 1].month, { category })
   const slices = byCategory
     .filter((item) => item.total > 0)
     .map((item) => ({ ...item, fill: CATEGORIES[item.category].color }))
@@ -32,7 +32,7 @@ export function CategoryDonut({
     <Card className="min-w-0">
       <CardHeader>
         <CardTitle className="font-semibold">Spending by category</CardTitle>
-        <CardDescription>This month</CardDescription>
+        <CardDescription>This month. Click a category to see its transactions.</CardDescription>
       </CardHeader>
       <CardContent>
         {slices.length === 0 ? (
@@ -73,23 +73,32 @@ export function CategoryDonut({
                     stroke="var(--color-card)"
                     strokeWidth={2}
                     paddingAngle={slices.length > 1 ? 1 : 0}
+                    className="cursor-pointer"
+                    // The keyboard uses the links below.
+                    rootTabIndex={-1}
+                    onClick={(_, index) => router.push(toLink(slices[index].category))}
                   />
                 </PieChart>
               </ChartContainer>
               <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-                <span className="text-base font-bold tabular-nums">{formatMoney(total)}</span>
+                <span className="text-base font-bold tabular-nums">{formatMoney(thisMonth)}</span>
                 <span className="text-xs text-muted-foreground">total spent</span>
               </div>
             </div>
 
-            <ul className="mt-4 grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+            <ul className="-mx-2 mt-4 grid gap-x-2 text-sm sm:grid-cols-2">
               {slices.map((slice) => (
-                <li key={slice.category} className="flex items-center gap-2">
-                  <CategoryDot category={slice.category} />
-                  <span className="text-muted-foreground">{CATEGORIES[slice.category].label}</span>
-                  <span className="ml-auto font-medium whitespace-nowrap tabular-nums">
-                    {formatMoney(slice.total)}
-                  </span>
+                <li key={slice.category}>
+                  <Link
+                    href={toLink(slice.category)}
+                    className="flex items-center gap-2 rounded-lg px-2 py-1 transition-colors outline-none hover:bg-muted/50 focus-visible:ring-3 focus-visible:ring-ring/50"
+                  >
+                    <CategoryDot category={slice.category} />
+                    <span className="text-muted-foreground">{CATEGORIES[slice.category].label}</span>
+                    <span className="ml-auto font-medium whitespace-nowrap tabular-nums">
+                      {formatMoney(slice.total)}
+                    </span>
+                  </Link>
                 </li>
               ))}
             </ul>

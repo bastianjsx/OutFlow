@@ -13,7 +13,7 @@ import {
 } from "lucide-react"
 import { toast } from "sonner"
 import { ConfirmDialog } from "@/components/confirm-dialog"
-import { ErrorState } from "@/components/error-state"
+import { ErrorState, RefreshFailed } from "@/components/error-state"
 import { LinkButton } from "@/components/link-button"
 import { useSession } from "@/components/session-provider"
 import { CardSkeleton } from "@/components/skeletons"
@@ -67,7 +67,7 @@ async function loadGmail() {
 }
 
 export function EmailIntegrationTab() {
-  const { data, error, isLoading, reload } = useLoad(loadGmail)
+  const { data, error, refreshError, isLoading, reload } = useLoad(loadGmail)
   const { refreshPendingCount } = useSession()
   const [isConnecting, setIsConnecting] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
@@ -138,7 +138,7 @@ export function EmailIntegrationTab() {
   return (
     <div className="space-y-4">
       <ConnectResult />
-      {error && !isRunning && <ErrorState message={error} onRetry={reload} className="py-6" />}
+      {!isRunning && <RefreshFailed error={refreshError} onRetry={reload} />}
 
       <Card>
         <CardHeader>

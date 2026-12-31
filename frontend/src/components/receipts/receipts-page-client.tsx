@@ -8,7 +8,7 @@ import { toast } from "sonner"
 import { CategoryBadge } from "@/components/category"
 import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
-import { ErrorState } from "@/components/error-state"
+import { ErrorState, RefreshFailed } from "@/components/error-state"
 import { LinkButton } from "@/components/link-button"
 import { MerchantAvatar } from "@/components/merchant-avatar"
 import { Pager } from "@/components/pager"
@@ -93,15 +93,28 @@ const countReceipts = (count: number) => `${count} ${count === 1 ? "receipt" : "
 
 function ReceiptList({ status, emptyTitle }: { status: ReceiptStatus; emptyTitle: string }) {
   const { refreshPendingCount } = useSession()
-  const [page, setPage] = useState(1)
-  const [order, setOrder] = useState<Order>("desc")
+  // In the address, so they are still there after a refresh or "Back".
+  const params = useSearchParams()
+  const order: Order = params.get("order") === "asc" ? "asc" : "desc"
+  const pageParam = Number(params.get("page"))
+  const page = Number.isInteger(pageParam) && pageParam >= 1 && pageParam <= 100_000 ? pageParam : 1
+  const search = params.size > 0 ? `?${params}` : ""
   // "all" also covers the receipts on the other pages.
   const [selected, setSelected] = useState<ReadonlySet<string> | "all">(new Set<string>())
   const [busyId, setBusyId] = useState<string | null>(null)
   const [duplicate, setDuplicate] = useState<Receipt | null>(null)
   const [isAsking, setIsAsking] = useState(false)
   const load = useCallback(() => api.listReceipts({ status, order, page }), [status, order, page])
-  const { data, error, isLoading, reload } = useLoad(load)
+  const { data, error, refreshError, isLoading, reload } = useLoad(load)
+
+  function setPage(next: number, nextOrder = order) {
+    const address = new URLSearchParams(params)
+    if (next > 1) address.set("page", String(next))
+    else address.delete("page")
+    if (nextOrder === "asc") address.set("order", "asc")
+    else address.delete("order")
+    window.history.replaceState(null, "", address.size > 0 ? `?${address}` : window.location.pathname)
+  }
 
   if (error) return <ErrorState message={error} onRetry={reload} />
   if (!data) return <RowsSkeleton />
@@ -187,6 +200,7 @@ function ReceiptList({ status, emptyTitle }: { status: ReceiptStatus; emptyTitle
       aria-busy={isLoading}
       className={cn("space-y-4 transition-opacity", isLoading && "opacity-60")}
     >
+      <RefreshFailed error={refreshError} onRetry={reload} />
       {review && (
         <p className="text-sm text-muted-foreground">
           Receipts you do not review within 7 days are confirmed automatically. Receipts with missing
@@ -226,9 +240,7 @@ function ReceiptList({ status, emptyTitle }: { status: ReceiptStatus; emptyTitle
           items={ORDER_OPTIONS}
           value={order}
           onValueChange={(value) => {
-            if (!value) return
-            setOrder(value)
-            setPage(1)
+            if (value) setPage(1, value)
           }}
         >
           <SelectTrigger aria-label="Sort by date" className="ml-auto">
@@ -243,8 +255,8 @@ function ReceiptList({ status, emptyTitle }: { status: ReceiptStatus; emptyTitle
           </SelectContent>
         </Select>
       </div>
-      <ReceiptCards receipts={data.items} review={review} />
-      <ReceiptTable receipts={data.items} review={review} />
+      <ReceiptCards receipts={data.items} review={review} search={search} />
+      <ReceiptTable receipts={data.items} review={review} search={search} />
       <Pager page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
 
       <ConfirmDialog
@@ -325,12 +337,20 @@ function SelectReceipt({ receipt, review }: { receipt: Receipt; review: Review }
   )
 }
 
-function QuickConfirm({ receipt, review }: { receipt: Receipt; review: Review }) {
+function QuickConfirm({
+  receipt,
+  review,
+  search,
+}: {
+  receipt: Receipt
+  review: Review
+  search: string
+}) {
   if (!hasAllDetails(receipt)) {
     return (
       <span className="relative z-10">
         <LinkButton
-          href={`/receipts/${receipt.id}`}
+          href={`/receipts/${receipt.id}${search}`}
           variant="ghost"
           size="sm"
           aria-label={`Fill in ${getName(receipt)}`}
@@ -359,10 +379,11 @@ function QuickConfirm({ receipt, review }: { receipt: Receipt; review: Review })
   )
 }
 
-type RowsProps = { receipts: Receipt[]; review?: Review }
+// "search" takes the page and order along, so you come back to the same list.
+type RowsProps = { receipts: Receipt[]; review?: Review; search: string }
 
 // Phones and small screens
-function ReceiptCards({ receipts, review }: RowsProps) {
+function ReceiptCards({ receipts, review, search }: RowsProps) {
   return (
     <ul className="space-y-2 lg:hidden">
       {receipts.map((receipt) => (
@@ -376,7 +397,7 @@ function ReceiptCards({ receipts, review }: RowsProps) {
             <MerchantAvatar merchant={getName(receipt)} />
             <div className="min-w-0 flex-1">
               <Link
-                href={`/receipts/${receipt.id}`}
+                href={`/receipts/${receipt.id}${search}`}
                 className="block truncate font-medium outline-none after:absolute after:inset-0"
               >
                 {getName(receipt)}
@@ -390,7 +411,7 @@ function ReceiptCards({ receipts, review }: RowsProps) {
               {receipt.category && <CategoryBadge category={receipt.category} />}
               <WarningBadges receipt={receipt} />
             </div>
-            {review && <QuickConfirm receipt={receipt} review={review} />}
+            {review && <QuickConfirm receipt={receipt} review={review} search={search} />}
           </div>
         </li>
       ))}
@@ -399,7 +420,7 @@ function ReceiptCards({ receipts, review }: RowsProps) {
 }
 
 // Larger screens
-function ReceiptTable({ receipts, review }: RowsProps) {
+function ReceiptTable({ receipts, review, search }: RowsProps) {
   return (
     <div className="hidden overflow-hidden rounded-xl ring-1 ring-foreground/10 lg:block">
       <Table className="table-fixed">
@@ -436,7 +457,7 @@ function ReceiptTable({ receipts, review }: RowsProps) {
                   <MerchantAvatar merchant={getName(receipt)} />
                   <div className="min-w-0">
                     <Link
-                      href={`/receipts/${receipt.id}`}
+                      href={`/receipts/${receipt.id}${search}`}
                       className="block truncate font-medium outline-none after:absolute after:inset-0 focus-visible:underline"
                     >
                       {getName(receipt)}
@@ -462,7 +483,7 @@ function ReceiptTable({ receipts, review }: RowsProps) {
               </TableCell>
               {review && (
                 <TableCell className="pr-3 text-right">
-                  <QuickConfirm receipt={receipt} review={review} />
+                  <QuickConfirm receipt={receipt} review={review} search={search} />
                 </TableCell>
               )}
             </TableRow>

@@ -4,6 +4,7 @@ import { env } from "../config/env.js";
 import { AppError } from "../middleware/errorHandler.js";
 import { confirmOldReceipts } from "../services/gmail/receiptService.js";
 import { startAllSyncs } from "../services/gmail/syncService.js";
+import { removeOldDeleted } from "../services/undoDelete.js";
 
 export const cronRouter = Router();
 
@@ -14,6 +15,7 @@ cronRouter.get("/sync", async (req, res) => {
     throw new AppError(401, "Not allowed");
   }
   const started = await startAllSyncs();
+  await removeOldDeleted();
   res.status(202).json({ data: { started, confirmed: await confirmOldReceipts() } });
 });
 

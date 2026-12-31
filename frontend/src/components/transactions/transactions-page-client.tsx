@@ -1,60 +1,103 @@
 "use client"
 
-import { useCallback, useState } from "react"
-import { useRouter, useSearchParams } from "next/navigation"
+import { useCallback, useEffect, useRef, useState } from "react"
+import { useSearchParams } from "next/navigation"
 import { ArrowDownLeftIcon, ArrowUpRightIcon, HashIcon, PlusIcon, TrendingUpIcon } from "lucide-react"
 import { toast } from "sonner"
-import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
-import { ErrorState } from "@/components/error-state"
+import { ErrorState, RefreshFailed } from "@/components/error-state"
 import { Pager } from "@/components/pager"
 import { RowsSkeleton, StatsSkeleton } from "@/components/skeletons"
 import { StatCards } from "@/components/stat-cards"
-import {
-  hasFilters,
-  NO_FILTERS,
-  TransactionFilters,
-  type Filters,
-} from "@/components/transactions/transaction-filters"
+import { ExportMenu } from "@/components/transactions/export-menu"
+import { TransactionFilters } from "@/components/transactions/transaction-filters"
 import { TransactionFormDialog } from "@/components/transactions/transaction-form-dialog"
 import { TransactionTable } from "@/components/transactions/transaction-table"
 import { Button } from "@/components/ui/button"
 import { useDebounced } from "@/hooks/use-debounced"
 import { useLoad } from "@/hooks/use-load"
 import { api, errorMessage } from "@/lib/api"
+import {
+  fromAddress,
+  hasFilters,
+  NO_FILTERS,
+  toAddress,
+  type Filters,
+  type View,
+} from "@/lib/filters"
 import { formatMoney } from "@/lib/format"
-import type { Transaction, TransactionQuery } from "@/lib/types"
+import type { Transaction, TransactionFilterQuery } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
-type View = { filters: Filters; page: number }
-
-function toQuery({ filters, page }: View): TransactionQuery {
+function toQuery(filters: Filters): TransactionFilterQuery {
   const [sortBy, order] = filters.sort.split("-") as ["date" | "amount", "asc" | "desc"]
   // While you type a year, the input gives dates such as 0002-01-01. Ignore those.
   const day = (value: string) => (value >= "1900-01-01" ? value : undefined)
   return {
     search: filters.search.trim(),
     category: filters.category === "all" ? undefined : filters.category,
+    paymentMethod: filters.paidWith || undefined,
+    withoutPaymentMethod: filters.paidWith === "" ? "true" : undefined,
     from: day(filters.from),
     to: day(filters.to),
     sortBy,
     order,
-    page,
   }
 }
 
+// Changes the address without loading the page again. "id" opens one transaction.
+function setAddress(filters: string, id: string | null) {
+  const params = new URLSearchParams(filters)
+  if (id) params.set("id", id)
+  window.history.replaceState(null, "", params.size > 0 ? `?${params}` : window.location.pathname)
+}
+
+function withoutId(params: URLSearchParams) {
+  const rest = new URLSearchParams(params)
+  rest.delete("id")
+  return rest.toString()
+}
+
+// Keeps the filters in the address too, so they are still there after a refresh or "Back".
+function useView() {
+  const params = useSearchParams()
+  const [view, setView] = useState<View>(() => fromAddress(params))
+  const settledView = useDebounced(view)
+  const lastAddress = useRef(withoutId(params))
+
+  useEffect(() => {
+    const address = toAddress(settledView)
+    if (address === lastAddress.current) return
+    lastAddress.current = address
+    setAddress(address, new URLSearchParams(window.location.search).get("id"))
+  }, [settledView])
+
+  // Somebody else changed the address, for example a click on "Transactions" in the menu.
+  useEffect(() => {
+    const address = withoutId(params)
+    if (address === lastAddress.current) return
+    lastAddress.current = address
+    setView(fromAddress(params))
+  }, [params])
+
+  return { view, settledView, setView, linkedId: params.get("id") }
+}
+
+const UNDO_MS = 8000
+
 export function TransactionsPageClient() {
-  const router = useRouter()
-  const linkedId = useSearchParams().get("id") // for example from a confirmed receipt
-  const [view, setView] = useState<View>({ filters: NO_FILTERS, page: 1 })
+  // "linkedId" is for example from a confirmed receipt.
+  const { view, settledView, setView, linkedId } = useView()
   const { filters, page } = view
 
-  const settledView = useDebounced(view)
-  const load = useCallback(() => api.listTransactions(toQuery(settledView)), [settledView])
-  const { data, error, isLoading, reload } = useLoad(load)
+  const load = useCallback(
+    () => api.listTransactions({ ...toQuery(settledView.filters), page: settledView.page }),
+    [settledView]
+  )
+  const { data, error, refreshError, isLoading, reload } = useLoad(load)
+  const paymentMethods = useLoad(api.listPaymentMethods)
 
   const [editing, setEditing] = useState<Transaction | "new" | null>(null)
-  const [deleting, setDeleting] = useState<Transaction | null>(null)
   const setPage = (next: number) => setView({ filters, page: next })
 
   const isWrongOrder = filters.from !== "" && filters.to !== "" && filters.from > filters.to
@@ -62,10 +105,11 @@ export function TransactionsPageClient() {
 
   function finishEditing(message?: string) {
     setEditing(null)
-    if (linkedId) router.replace("/transactions")
+    if (linkedId) setAddress(toAddress(view), null)
     if (message) {
       toast.success(message)
       reload()
+      paymentMethods.reload()
     }
   }
 
@@ -79,18 +123,39 @@ export function TransactionsPageClient() {
     }
   }
 
-  async function deleteSelected() {
-    if (!deleting) return
-    await api.deleteTransaction(deleting.id)
-    toast.success("Transaction deleted")
+  async function remove({ id, merchant }: Transaction) {
+    try {
+      await api.deleteTransaction(id)
+    } catch (failure) {
+      toast.error(errorMessage(failure))
+      return
+    }
+    toast.success(`${merchant} deleted`, {
+      duration: UNDO_MS,
+      action: { label: "Undo", onClick: () => restore(id, merchant) },
+    })
     // The last one on this page is gone, so go back one page.
     if (data?.items.length === 1 && page > 1) setPage(page - 1)
     reload()
   }
 
+  async function restore(id: string, merchant: string) {
+    try {
+      await api.restoreTransaction(id)
+      toast.success(`${merchant} is back`)
+      reload()
+    } catch (failure) {
+      toast.error(errorMessage(failure))
+    }
+  }
+
   return (
     <>
-      <div className="flex items-center justify-end">
+      <div className="flex items-center justify-end gap-2">
+        <ExportMenu
+          query={toQuery(filters)}
+          disabled={isWrongOrder || isUpdating || Boolean(error) || !data?.total}
+        />
         <Button onClick={() => setEditing("new")}>
           <PlusIcon aria-hidden />
           Add transaction
@@ -112,9 +177,11 @@ export function TransactionsPageClient() {
 
       <TransactionFilters
         filters={filters}
+        paymentMethods={paymentMethods.data ?? []}
         onChange={(next) => setView({ filters: next, page: 1 })}
       />
 
+      <RefreshFailed error={refreshError} onRetry={reload} />
       {isWrongOrder ? (
         <EmptyState
           variant="filter"
@@ -146,9 +213,10 @@ export function TransactionsPageClient() {
         >
           <TransactionTable
             transactions={data.items}
+            days={data.days}
             onEdit={setEditing}
             onToggleExcluded={toggleExcluded}
-            onDelete={setDeleting}
+            onDelete={remove}
           />
           <Pager page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
         </div>
@@ -169,19 +237,6 @@ export function TransactionsPageClient() {
           onSaved={() => finishEditing("Changes saved")}
         />
       )}
-      <ConfirmDialog
-        open={deleting !== null}
-        onOpenChange={(open) => !open && setDeleting(null)}
-        title="Delete this transaction?"
-        description={
-          deleting
-            ? `${deleting.merchant}, ${formatMoney(deleting.amount)}. You cannot undo this.`
-            : ""
-        }
-        confirmLabel="Delete"
-        isDestructive
-        onConfirm={deleteSelected}
-      />
     </>
   )
 }

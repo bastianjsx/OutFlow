@@ -8,6 +8,7 @@ import type {
   ReceiptStatus,
   Summary,
   Transaction,
+  TransactionFilterQuery,
   TransactionInput,
   TransactionPage,
   TransactionQuery,
@@ -101,6 +102,9 @@ export const api = {
 
   listTransactions: (query: TransactionQuery) =>
     request<TransactionPage>("GET", "/api/transactions", { query }),
+  exportTransactions: (query: TransactionFilterQuery) =>
+    request<Transaction[]>("GET", "/api/transactions/export", { query }),
+  listPaymentMethods: () => request<string[]>("GET", "/api/transactions/payment-methods"),
   getTransaction: (id: string) =>
     request<Transaction>("GET", `/api/transactions/${encodeURIComponent(id)}`),
   createTransaction: (body: TransactionInput) =>
@@ -108,6 +112,8 @@ export const api = {
   updateTransaction: (id: string, body: Partial<TransactionInput>) =>
     request<Transaction>("PATCH", `/api/transactions/${id}`, { body }),
   deleteTransaction: (id: string) => request<void>("DELETE", `/api/transactions/${id}`),
+  restoreTransaction: (id: string) =>
+    request<Transaction>("POST", `/api/transactions/${id}/restore`),
 
   getGmailConnection: () => request<GmailConnection>("GET", "/api/gmail/status"),
   // The backend sets a cookie here. It checks that the same browser comes back from Google.
@@ -137,4 +143,5 @@ export const api = {
   confirmReceipts: (body: { ids: string[] } | { all: true }) =>
     request<{ confirmed: number; left: number }>("POST", "/api/gmail/receipts/confirm", { body }),
   rejectReceipt: (id: string) => request<Receipt>("POST", `/api/gmail/receipts/${id}/reject`),
+  undoReject: (id: string) => request<Receipt>("POST", `/api/gmail/receipts/${id}/undo-reject`),
 }

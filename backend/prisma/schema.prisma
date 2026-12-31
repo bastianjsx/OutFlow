@@ -47,6 +47,9 @@ model User {
   gmailOAuthStates GmailOAuthState[]
   gmailSyncs       GmailSync[]
   importedReceipts ImportedReceipt[]
+  categoryChoices  CategoryChoice[]
+
+  deletedTransactions DeletedTransaction[]
 }
 
 model Transaction {
@@ -68,6 +71,17 @@ model Transaction {
   duplicateReceipts ImportedReceipt[] @relation("DuplicateTransaction")
 
   @@index([userId, date])
+}
+
+// Kept for a day, so the user can undo deleting.
+model DeletedTransaction {
+  id        String   @id // the ID of the transaction
+  userId    String
+  data      Json
+  deletedAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([deletedAt])
 }
 
 // ---------- Gmail receipt import ----------
@@ -127,6 +141,18 @@ model GmailSync {
   @@index([userId, startedAt])
 }
 
+// "For this shop, use this category instead of the one that the rules find."
+// Saved when the user corrects a category.
+model CategoryChoice {
+  userId        String
+  shop          String // the name in small letters, without punctuation
+  foundCategory Category
+  category      Category
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, shop, foundCategory])
+}
+
 model ImportedReceipt {
   id                     String        @id @default(uuid())
   userId                 String
@@ -142,6 +168,8 @@ model ImportedReceipt {
   amountIdr              Int? // only for foreign currency, entered by the user
   date                   DateTime?     @db.Date
   category               Category      @default(OTHER)
+  foundMerchant          String? // what the rules found, before any correction
+  foundCategory          Category?
   transactionRef         String?
   paymentMethod          String?
   items                  Json?

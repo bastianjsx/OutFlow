@@ -33,6 +33,11 @@ export function formatShortRupiah(amount: number) {
   }).format(amount)
 }
 
+// "35000" becomes "35.000". Expects only digits.
+export function groupDigits(digits: string) {
+  return digits.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+$)/g, ".")
+}
+
 // "35000", "35.000" and "Rp 35,000" all become 35000. Returns null if it is not clear.
 export function parseRupiah(text: string) {
   const value = text.replace(/^\s*rp\.?/i, "").trim()
@@ -55,6 +60,14 @@ function formatDay(date: string, options: Intl.DateTimeFormatOptions) {
 
 export function formatDate(date: string) {
   return formatDay(date, { day: "numeric", month: "short", year: "numeric" })
+}
+
+// The heading above the transactions of one day.
+export function formatDayHeading(date: string) {
+  const daysAgo = Math.round((Date.parse(today()) - Date.parse(date)) / 86_400_000)
+  if (daysAgo === 0) return "Today"
+  if (daysAgo === 1) return "Yesterday"
+  return formatDay(date, { weekday: "short", day: "numeric", month: "short", year: "numeric" })
 }
 
 export function formatMonth(month: string) {

@@ -9,6 +9,7 @@ import {
 import { AppError } from "../../middleware/errorHandler.js";
 import { createSchema } from "../../routes/transactions.js";
 import { createTransaction } from "../transactionService.js";
+import { rememberChoice } from "./categoryChoices.js";
 import { findDuplicate } from "./duplicates.js";
 import { findPaymentSource } from "./paymentSource.js";
 import type { ReviewFlag } from "./receiptTypes.js";
@@ -80,6 +81,7 @@ export async function updateReceipt(userId: string, id: string, changes: Receipt
     if (duplicate.duplicateReceiptId || duplicate.duplicateTransactionId) flags.push("POSSIBLE_DUPLICATE");
 
     const { merchant, description, currency, amountIdr, category } = updated;
+    if (category !== receipt.category) await rememberChoice(tx, receipt, category);
     return toReceiptResponse(
       await tx.importedReceipt.update({
         where: { id },
@@ -177,6 +179,17 @@ export async function rejectReceipt(userId: string, id: string) {
   });
 }
 
+export async function undoReject(userId: string, id: string) {
+  // The status is in the search, so a receipt that is confirmed can never become open again.
+  const [receipt] = await db.importedReceipt.updateManyAndReturn({
+    where: { id, userId, status: "REJECTED" },
+    data: { status: "PENDING_REVIEW" },
+  });
+  if (receipt) return toReceiptResponse(receipt);
+  const { status } = await getReceipt(userId, id); // 404 when it does not exist
+  throw new AppError(409, `This receipt is ${status}, not REJECTED`);
+}
+
 // Locks the row, so two requests for the same receipt run one after the other.
 // The second one then sees the new status and gets 409.
 async function lockPendingReceipt(tx: Prisma.TransactionClient, userId: string, id: string) {
@@ -219,7 +232,7 @@ function withoutUndefined<T extends object>(value: T) {
 }
 
 function toReceiptResponse(receipt: ImportedReceipt) {
-  const { userId, amount, date, ...rest } = receipt;
+  const { userId, foundMerchant, amount, date, ...rest } = receipt;
   return {
     ...rest,
     amount: amount?.toNumber() ?? null,
