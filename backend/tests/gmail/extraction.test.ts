@@ -213,6 +213,21 @@ it("reads a Midtrans payment, with an HTML code in the subject", async () => {
   });
 });
 
+it.each([
+  ["FOOD_BEVERAGE", "KFC - Shell S Parman"],
+  ["TRANSPORTATION", "Shell S Parman - KFC"],
+  ["STEAM", "Steam Games"],
+  ["SHOPPING", "Indomaret Rumah Sakit Contoh"],
+])("the first word of a shop name decides: %s for %s", async (category, shop) => {
+  const draft = await read({ subject: "Receipt", text: `Merchant: ${shop}\nDate: 2026-12-29\nTotal: Rp 65.500` });
+  expect(draft).toMatchObject({ category, flags: [] });
+});
+
+it("two categories in the items stay unclear", async () => {
+  const text = "Merchant: Toko Contoh\nItem: Kopi, obat\nDate: 2026-12-29\nTotal: Rp 65.500";
+  expect(await read({ subject: "Receipt", text })).toMatchObject({ category: "OTHER", flags: ["UNCERTAIN_CATEGORY"] });
+});
+
 describe("Steam", () => {
   it("reads a purchase", async () => {
     const draft = await read({

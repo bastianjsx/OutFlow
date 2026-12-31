@@ -343,7 +343,8 @@ const CATEGORY_WORDS: Partial<Record<Category, RegExp>> = {
   ENTERTAINMENT:
     /\b(?:netflix|spotify|disney|hbo|vidio|youtube|playstation|nintendo|xxi|cgv|cinema|bioskop|concert|konser|games?)\b/i,
   // "Cuci steam" and "steam motor" are places that wash vehicles.
-  STEAM: /^(?!.*\b(?:cuci|motor|mobil|car wash)\b).*\bsteam(?:powered|games)?\b/i,
+  STEAM:
+    /(?<!\b(?:cuci|motor|mobil|car wash)\b.*)\bsteam(?:powered|games)?\b(?!.*\b(?:cuci|motor|mobil|car wash)\b)/i,
   BILLS_UTILITIES:
     /\b(?:pln|electricity|listrik|pdam|water bill|internet (?:bill|service|plan)|(?:tagihan|paket) internet|indihome|telkomsel|xl axiata|indosat|pulsa|bpjs|insurance|asuransi|google one|icloud)\b/i,
   HEALTHCARE:
@@ -354,11 +355,22 @@ const CATEGORY_WORDS: Partial<Record<Category, RegExp>> = {
     /\b(?:traveloka|tiket\.com|airbnb|booking\.com|agoda|hotel|flight|penerbangan|airlines?|airasia|garuda|citilink|kereta|kai access)\b/i,
 };
 
+function matchCategories(text: string | null) {
+  return Object.entries(CATEGORY_WORDS).flatMap(([category, words]) => {
+    const position = text?.search(words) ?? -1;
+    return position < 0 ? [] : [{ category: category as Category, position }];
+  });
+}
+
 // Looks at the merchant first, then the description, then the subject.
-function findCategory(texts: (string | null)[]): Category | null {
+function findCategory([merchant, ...texts]: (string | null)[]): Category | null {
+  // In a shop name the first word counts, because a location often follows: "KFC - Shell S Parman"
+  const [first] = matchCategories(merchant).sort((a, b) => a.position - b.position);
+  if (first) return first.category;
+
   for (const text of texts) {
-    const matches = Object.entries(CATEGORY_WORDS).filter(([, words]) => text && words.test(text));
-    if (matches.length === 1) return matches[0][0] as Category;
+    const matches = matchCategories(text);
+    if (matches.length === 1) return matches[0].category;
     if (matches.length > 1) return null; // more than one fits, so let the user decide
   }
   return null;
