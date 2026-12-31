@@ -1,6 +1,6 @@
 # Outflow - Personal Expense Tracker
 
-A full-stack web application that shows where your money goes each month. You can add transactions yourself, or let Outflow find receipts in your Gmail, read them and turn them into expenses after you check them.
+Outflow is a personal expense tracker. It shows where your money goes each month, and it can find receipts in your Gmail so you do not have to type everything yourself.
 
 **Live site: [outflow-bas.vercel.app](https://outflow-bas.vercel.app)**. Click **Try the demo** to look around with made-up data. You do not need an account.
 
