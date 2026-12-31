@@ -51,7 +51,7 @@ export function CategorySelect({
       <SelectTrigger {...props} className="w-full">
         <SelectValue placeholder="Choose a category" />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent alignItemWithTrigger={false} className="max-h-[min(15rem,var(--available-height))]">
         {CATEGORY_OPTIONS.map((option) => (
           <SelectItem key={option.value} value={option.value}>
             <CategoryDot category={option.value} />

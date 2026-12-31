@@ -3,7 +3,7 @@ import type { gmail_v1 } from "@googleapis/gmail";
 import { waitUntil } from "@vercel/functions";
 import { db } from "../../config/db.js";
 import { gmailConfig, RECEIPT_QUERY } from "../../config/gmail.js";
-import { Prisma, type GmailConnection, type GmailSync } from "../../generated/prisma/client.js";
+import { Prisma, type Category, type GmailConnection, type GmailSync } from "../../generated/prisma/client.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import { decodeMessage } from "./decodeMessage.js";
 import { findDuplicate } from "./duplicates.js";
@@ -23,8 +23,8 @@ const extractor: ReceiptExtractor = ruleExtractor;
 
 const EDIT_MARGIN_MS = 5000; // saving a new receipt sets both of its times almost together
 
-// "new" looks for new emails. "again" reads the emails of waiting receipts once more, which
-// helps after the reading rules have changed.
+// "new" looks for new emails. "again" reads emails of saved receipts once more, which helps
+// after the reading rules have changed.
 type SyncMode = "new" | "again";
 
 export async function startSync(userId: string, mode: SyncMode = "new") {
@@ -169,33 +169,92 @@ async function importMessages(sync: GmailSync, connection: GmailConnection) {
   return { errorCode: hasUnreadMessages ? "SOME_MESSAGES_NOT_READ" : null, isComplete: !hasUnreadMessages };
 }
 
-// Reads the emails of waiting receipts again and corrects the receipts. Never adds or deletes one.
+// Reads emails again. Corrects the receipts that wait, and the category of confirmed ones.
+// Never adds or deletes a receipt.
 async function readAgain(sync: GmailSync, connection: GmailConnection) {
   const { userId, email: gmailAddress } = connection;
   const gmail = createGmailApi(decryptToken(connection.encryptedRefreshToken, userId));
 
-  const waiting = await db.importedReceipt.findMany({
-    where: { userId, gmailAddress, status: "PENDING_REVIEW" },
-    select: { id: true, gmailMessageId: true, createdAt: true, updatedAt: true },
-    // Reading again renews createdAt, so the next time starts with the ones not read yet.
-    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-  });
-  // Keep what the user corrected by hand.
-  const receipts = waiting.filter(
-    ({ createdAt, updatedAt }) => updatedAt.getTime() - createdAt.getTime() < EDIT_MARGIN_MS,
-  );
+  const [waiting, confirmed, readBefore] = await Promise.all([
+    findWaiting(userId, gmailAddress),
+    findConfirmedToCheck(userId, gmailAddress),
+    findStartOfReadAgain(sync),
+  ]);
+  const receipts = [
+    ...waiting.map((receipt) => ({ ...receipt, isConfirmed: false as const, lastReadAt: receipt.createdAt })),
+    ...confirmed.map((receipt) => ({ ...receipt, isConfirmed: true as const, lastReadAt: receipt.updatedAt })),
+  ]
+    .filter(({ lastReadAt }) => lastReadAt < readBefore)
+    .sort((one, other) => one.lastReadAt.getTime() - other.lastReadAt.getTime());
   const now = receipts.slice(0, gmailConfig.maxMessagesPerSync);
   await count(sync, "foundCount", now.length);
 
-  const notReadYet = new Set(receipts.map((receipt) => receipt.id));
+  const notReadYet = new Set(receipts.filter((item) => !item.isConfirmed).map((item) => item.id));
   const hasUnreadMessages = await createReader(sync, connection)(now, (receipt) => {
+    if (receipt.isConfirmed) return updateConfirmedCategory(gmail, receipt);
     notReadYet.delete(receipt.id);
     // Of two similar receipts only the second one gets a warning, the same as in a first import.
     return updateFromMessage(gmail, userId, receipt, [...notReadYet]);
   });
 
-  if (receipts.length > now.length) return { errorCode: "READ_AGAIN_LIMIT_REACHED", isComplete: false };
+  if (receipts.length > now.length) return { errorCode: READ_AGAIN_LIMIT, isComplete: false };
   return { errorCode: hasUnreadMessages ? "SOME_MESSAGES_NOT_READ" : null, isComplete: !hasUnreadMessages };
+}
+
+const READ_AGAIN_LIMIT = "READ_AGAIN_LIMIT_REACHED";
+
+// When the last times stopped at the limit, this one continues with what they did not read.
+async function findStartOfReadAgain(sync: GmailSync) {
+  const earlier = await db.gmailSync.findMany({
+    where: { userId: sync.userId, startedAt: { lt: sync.startedAt } },
+    orderBy: { startedAt: "desc" },
+    take: 50,
+  });
+  const end = earlier.findIndex((item) => item.errorCode !== READ_AGAIN_LIMIT);
+  return earlier.slice(0, end < 0 ? undefined : end).at(-1)?.startedAt ?? sync.startedAt;
+}
+
+async function findWaiting(userId: string, gmailAddress: string) {
+  const receipts = await db.importedReceipt.findMany({
+    where: { userId, gmailAddress, status: "PENDING_REVIEW" },
+    // Reading again renews createdAt.
+    select: { id: true, gmailMessageId: true, createdAt: true, updatedAt: true },
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  // Keep what the user corrected by hand.
+  return receipts.filter(
+    ({ createdAt, updatedAt }) => updatedAt.getTime() - createdAt.getTime() < EDIT_MARGIN_MS,
+  );
+}
+
+// Categories that were added later, and the category that their shops had before.
+const NEWER_CATEGORIES: Partial<Record<Category, Category>> = {
+  ENTERTAINMENT: "STEAM",
+  SHOPPING: "GROCERIES",
+};
+
+// Only confirmed receipts whose category can be out of date. Any other category may be a choice
+// of the user, so it stays.
+async function findConfirmedToCheck(userId: string, gmailAddress: string) {
+  const receipts = await db.importedReceipt.findMany({
+    where: {
+      userId,
+      gmailAddress,
+      status: "CONFIRMED",
+      transactionId: { not: null },
+      OR: [
+        { category: "OTHER", flags: { has: "UNCERTAIN_CATEGORY" } },
+        { category: { in: Object.keys(NEWER_CATEGORIES) as Category[] } },
+      ],
+    },
+    select: {
+      id: true, userId: true, gmailMessageId: true, updatedAt: true, category: true, flags: true,
+      transactionId: true, transaction: { select: { category: true } },
+    },
+    orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
+  });
+  // Different means: the user changed the category of the transaction.
+  return receipts.filter((receipt) => receipt.transaction?.category === receipt.category);
 }
 
 type ReadResult = Exclude<Counter, "foundCount"> | "TEMPORARY_FAILURE";
@@ -290,6 +349,39 @@ async function updateFromMessage(
   } catch (error) {
     logUnreadable(gmailMessageId, error);
     return "failedCount"; // the receipt stays as it was
+  }
+}
+
+type ConfirmedReceipt = Awaited<ReturnType<typeof findConfirmedToCheck>>[number];
+
+async function updateConfirmedCategory(gmail: GmailApi, receipt: ConfirmedReceipt): Promise<ReadResult> {
+  const { id, userId, gmailMessageId, category: old, flags, transactionId } = receipt;
+  if (!transactionId) return "failedCount"; // cannot happen, see the search above
+  const message = await fetchMessage(gmail, gmailMessageId);
+  if (typeof message === "string") return message;
+
+  try {
+    const email = decodeMessage(message);
+    const found = validateReceipt(await extractor.extract(email), email).category;
+    const isBetter = old === "OTHER" ? found !== "OTHER" : found === NEWER_CATEGORIES[old];
+    if (!isBetter) {
+      await db.importedReceipt.updateMany({ where: { id }, data: { updatedAt: new Date() } }); // is read now
+      return "importedCount";
+    }
+    await db.$transaction(async (tx) => {
+      // Changes nothing if the user chose another category in the meantime.
+      const { count: changed } = await tx.transaction.updateMany({
+        where: { id: transactionId, userId, category: old },
+        data: { category: found },
+      });
+      if (changed === 0) return;
+      const solved = flags.filter((flag) => flag !== "UNCERTAIN_CATEGORY");
+      await tx.importedReceipt.updateMany({ where: { id }, data: { category: found, flags: solved } });
+    });
+    return "importedCount";
+  } catch (error) {
+    logUnreadable(gmailMessageId, error);
+    return "failedCount";
   }
 }
 

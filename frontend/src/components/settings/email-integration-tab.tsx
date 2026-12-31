@@ -195,8 +195,8 @@ export function EmailIntegrationTab() {
       <ConfirmDialog
         open={isAskingReadAgain}
         onOpenChange={setIsAskingReadAgain}
-        title="Read waiting receipts again?"
-        description="Outflow reads their emails again to correct the shop, amount, and category. Receipts you changed yourself stay as they are. You get 7 new days to review the others."
+        title="Read your receipts again?"
+        description="Outflow corrects the shop, amount, and category of receipts that wait for review, and gives you 7 new days to review them. For confirmed receipts it only corrects the category. What you changed yourself stays as it is."
         confirmLabel="Read again"
         onConfirm={() => start(api.readReceiptsAgain)}
       />

@@ -70,7 +70,7 @@ export function TransactionFilters({
         <SelectTrigger aria-label="Category">
           <SelectValue />
         </SelectTrigger>
-        <SelectContent>
+        <SelectContent alignItemWithTrigger={false} className="max-h-[min(15rem,var(--available-height))]">
           <SelectItem value="all">All categories</SelectItem>
           {CATEGORY_OPTIONS.map((option) => (
             <SelectItem key={option.value} value={option.value}>

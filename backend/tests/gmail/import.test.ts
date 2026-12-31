@@ -252,8 +252,48 @@ describe("read again", () => {
     await spoil(user.id);
     gmailConfig.maxMessagesPerSync = 2;
     expect(await readAgain(auth)).toMatchObject({ foundCount: 2, errorCode: "READ_AGAIN_LIMIT_REACHED" });
-    await readAgain(auth);
+    expect(await readAgain(auth)).toMatchObject({ foundCount: 1, errorCode: null });
     expect(Object.values(await items(auth)).map((item) => item.amount).sort()).toEqual([1000, 2000, 3000]);
+    // Everything was read, so the next time starts from the beginning.
+    expect(await readAgain(auth)).toMatchObject({ foundCount: 2, errorCode: "READ_AGAIN_LIMIT_REACHED" });
+  });
+
+  it("corrects the category of confirmed receipts, but keeps your own choice", async () => {
+    const { user, auth } = await connectedUser();
+    const from = (id: string, name: string) => receipt(id, `Receipt from ${name}`, "Date: 2026-12-10\nTotal: Rp 5.000");
+    google.messages = [
+      from("mart", "Indomaret"), from("steam", "Steam"), from("other", "Lawson"), from("unknown", "Toko Contoh"),
+      from("food", "Alfamart"), from("chosen", "Circle K"), from("shop", "Tokopedia"),
+    ];
+    await sync(auth);
+    // As if older rules had read them.
+    const old = { mart: "SHOPPING", steam: "ENTERTAINMENT", food: "SHOPPING", chosen: "SHOPPING", shop: "SHOPPING" } as const;
+    for (const [gmailMessageId, category] of Object.entries(old)) {
+      await db.importedReceipt.updateMany({ where: { userId: user.id, gmailMessageId }, data: { category } });
+    }
+    await db.importedReceipt.updateMany({
+      where: { userId: user.id, gmailMessageId: "other" }, data: { category: "OTHER", flags: ["UNCERTAIN_CATEGORY"] },
+    });
+    const saved = await items(auth);
+    await api.patch(`/api/gmail/receipts/${saved.food.id}`).set(auth).send({ category: "FOOD_BEVERAGE" }).expect(200);
+    await api.post("/api/gmail/receipts/confirm").set(auth).send({ all: true }).expect(200);
+    const byShop = async () => {
+      const all: { id: string; merchant: string; category: string; amount: number }[] =
+        (await api.get("/api/transactions").set(auth)).body.data.items;
+      return Object.fromEntries(all.map((item) => [item.merchant, item]));
+    };
+    const circleK = (await byShop())["Circle K"];
+    await api.patch(`/api/transactions/${circleK.id}`).set(auth).send({ category: "TRAVEL" }).expect(200);
+    await api.patch(`/api/transactions/${(await byShop()).Steam.id}`).set(auth).send({ amount: 7000, isExcluded: true });
+
+    expect(await readAgain(auth)).toMatchObject({ status: "COMPLETED", errorCode: null, failedCount: 0 });
+    const after = await byShop();
+    expect(Object.fromEntries(Object.entries(after).map(([shop, item]) => [shop, item.category]))).toEqual({
+      Indomaret: "GROCERIES", Steam: "STEAM", Lawson: "GROCERIES", "Toko Contoh": "OTHER",
+      Alfamart: "FOOD_BEVERAGE", "Circle K": "TRAVEL", Tokopedia: "SHOPPING",
+    });
+    expect(after.Steam).toMatchObject({ amount: 7000, isExcluded: true }); // only the category changes
+    expect((await items(auth)).other).toMatchObject({ status: "CONFIRMED", flags: [] });
   });
 
   it("needs a connected Gmail", async () => {

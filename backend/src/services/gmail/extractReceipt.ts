@@ -350,7 +350,7 @@ function findService(lines: string[]) {
   BILLS_UTILITIES:
     /\b(?:pln|electricity|listrik|pdam|water bill|internet (?:bill|service|plan)|(?:tagihan|paket) internet|indihome|telkomsel|xl axiata|indosat|pulsa|bpjs|insurance|asuransi|google one|icloud)\b/i,
   HEALTHCARE:
-    /\b(?:pharmacy|apotek|apotik|clinic|klinik|hospital|rumah sakit|halodoc|alodokter|doctor|dokter|dental|obat|medicine)\b/i,
+    /\b(?:pharmacy|apotek|apotik|clinic|klinik|hospital|rumah sakit|rs(?:ud|ia|up|pi)?|halodoc|alodokter|doctor|dokter|dental|obat|medicine)\b/i,
   EDUCATION:
     /\b(?:udemy|coursera|skillshare|ruangguru|duolingo|course|kursus|tuition|spp|university|universitas|school|sekolah|gramedia)\b/i,
   TRAVEL:
