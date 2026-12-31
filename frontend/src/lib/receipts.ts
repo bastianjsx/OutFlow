@@ -85,6 +85,7 @@ const SKIP_REASONS: Record<string, string> = {
   PAYMENT_PENDING: "The payment was not finished yet.",
   SHIPPING_UPDATE: "This is a shipping update.",
   PROMOTION: "This is an advertisement.",
+  NO_TOTAL: "We found no total in this email.",
 }
 
 export function getSkipReason(reason: string | null) {

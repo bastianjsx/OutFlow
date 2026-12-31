@@ -187,6 +187,32 @@ describe("BCA transaction journal", () => {
   });
 });
 
+it("reads a Midtrans payment, with an HTML code in the subject", async () => {
+  // Made-up values in the layout of a real email.
+  const html = `<h1>Domino's Pizza</h1><table><tr><td>Date: <b>14 Desember 2026 - 20:15:21</b></td></tr>
+      <tr><td>Total Payment</td></tr><tr><td>IDR 56.000</td></tr></table>
+    <table><tr><td>Transaction status</td><td>Success</td></tr><tr><td>Order ID</td><td>1700000001</td></tr>
+      <tr><td>Payment method</td><td>GoPay</td></tr></table>
+    <p>Dear Budi Santoso</p><p>Thank you! We have received your payment. Please find your order details below:</p>`;
+  const email = decodeMessage({
+    id: "1",
+    internalDate: String(Date.parse("2026-12-14T20:34:00+07:00")),
+    payload: {
+      mimeType: "text/html",
+      headers: [
+        { name: "From", value: "Domino's Pizza <noreply@midtrans.com>" },
+        { name: "Subject", value: "Thank you for your purchase - Domino&#x27;s Pizza - 1700000001" },
+      ],
+      body: { data: Buffer.from(html).toString("base64url") },
+    },
+  });
+  expect(email.subject).toBe("Thank you for your purchase - Domino's Pizza - 1700000001");
+  expect(validateReceipt(await ruleExtractor.extract(email), email)).toMatchObject({
+    merchant: "Domino's Pizza", amount: "56000", currency: "IDR", date: "2026-12-14", category: "FOOD_BEVERAGE",
+    transactionRef: "1700000001", paymentMethod: "GoPay", flags: [], skipReason: null,
+  });
+});
+
 describe("Google Play receipt", () => {
   // Made-up values. The item name and its second line can be in one cell or in two rows.
   it.each([
@@ -239,7 +265,10 @@ describe("income, top-ups and transfers", () => {
 
   // Made-up values in the layout of a real BCA email.
   it.each([
-    ["Transfer to BCA Virtual Account", "PT DOMPET ANAK BANGSA / GOPAY TOPUP", "TRANSFER", []],
+    ["Transfer to BCA Virtual Account", "PT DOMPET ANAK BANGSA / GOPAY TOPUP", "TOP_UP", []],
+    ["Transfer to BCA Virtual Account", "PT CONTOH / OVO", "TOP_UP", []],
+    ["Transfer to BCA Virtual Account", "PT CONTOH JAYA", "TRANSFER", []],
+    ["Transfer to BCA Account", "DANA PUTRI", "TRANSFER", []],
     ["Transfer to BCA Virtual Account", "PT CONTOH / TOKOPEDIA", "SHOPPING", []],
     ["QRIS Transfer", "WARUNG CONTOH", "FOOD_BEVERAGE", []],
     ["QRIS Transfer", "CONTOH JAYA", "OTHER", ["UNCERTAIN_CATEGORY"]],
@@ -342,6 +371,9 @@ describe("emails that are not purchases", () => {
     ["PAYMENT_PENDING", "Invoice Shopee", "Menunggu pembayaran. Total tagihan: Rp 20.000"],
     ["SHIPPING_UPDATE", "Your order confirmation: package has shipped", "Track your package"],
     ["PROMOTION", "Upload your receipt and get 50% off", "Hurry, only today!"],
+    ["NO_TOTAL", "Update your payment method", "Your card expires soon."],
+    ["NO_TOTAL", "Cara pembayaran baru", "Lihat caranya di aplikasi."],
+    ["PAYMENT_PENDING", "Your upcoming payment", "Total: Rp 20.000"],
   ])("%s: %s", async (reason, subject, text) => {
     expect((await read({ subject, text })).skipReason).toBe(reason);
   });
@@ -350,8 +382,14 @@ describe("emails that are not purchases", () => {
     ["a promo below a real total", "Struk diskon akhir tahun", "Total: Rp 20.000\nPromo minggu depan"],
     ["a refund policy", "Receipt from Uniqlo", "Total: Rp 20.000\nRefund policy: refunds are possible within 30 days."],
     ["a cancellation policy", "Receipt from Agoda", "Total: USD 20\nFree cancellation before 1 May"],
+    ["a payment with a total", "Pembayaran berhasil", "Total: Rp 20.000"],
+    ["a receipt without a total", "Payment receipt", "Thank you!"],
   ])("does not skip %s", async (_name, subject, text) => {
     expect((await read({ subject, text })).skipReason).toBeNull();
+  });
+
+  it("does not skip a payment with the details in a PDF", async () => {
+    expect((await read({ subject: "Your payment", text: "See the PDF.", pdf: true })).skipReason).toBeNull();
   });
 });
 

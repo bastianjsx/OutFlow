@@ -25,11 +25,16 @@ export function decodeMessage(message: gmail_v1.Schema$Message): DecodedEmail {
 
   return {
     ...parseSender(header(message.payload, "From")),
-    subject: clean(decodeHeader(header(message.payload, "Subject"))),
+    subject: clean(decodeEntities(decodeHeader(header(message.payload, "Subject")))),
     receivedAt: new Date(Number(message.internalDate)),
     text,
     hasReceiptAttachment: found.hasReceiptAttachment,
   };
+}
+
+// Some shops send HTML codes in the subject, such as "Domino&#x27;s". A "<" is not a tag there.
+function decodeEntities(subject: string) {
+  return convert(subject.replaceAll("<", "&lt;"), { wordwrap: false });
 }
 
 function readPart(

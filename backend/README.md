@@ -216,7 +216,7 @@ In a sync, `foundCount` counts new emails only and `skippedCount` counts emails 
 
 **Privacy:** the backend saves the sender, subject and extracted fields, but never the email body. The Gmail token is encrypted. Attachments, links and remote images are never opened.
 
-**Bank emails:** BCA's "Internet Transaction Journal" is included. When the bank calls it a transfer, the category is `TRANSFER`, also to another person. QRIS payments, and virtual accounts of a shop that the rules know, are normal purchases. Add other banks to `BANK_EMAILS` in `src/config/gmail.ts`.
+**Bank emails:** BCA's "Internet Transaction Journal" is included. When the bank calls it a transfer, the category is `TRANSFER`, also to another person. A virtual account of an e-wallet is `TOP_UP`. QRIS payments, and virtual accounts of a shop that the rules know, are normal purchases. Add other banks to `BANK_EMAILS` in `src/config/gmail.ts`.
 
 **Where to change things:** the search words are in `src/config/gmail.ts`. After changing them, disconnect and connect Gmail again. Otherwise the next sync only looks at new emails, not at the last 90 days. The reading rules are in `src/services/gmail/extractReceipt.ts`. To use another extractor, implement `ReceiptExtractor` and change one line in `syncService.ts`.
 

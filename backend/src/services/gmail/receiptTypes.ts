@@ -21,7 +21,8 @@ export type SkipReason =
   | "PAYMENT_FAILED"
   | "PAYMENT_PENDING"
   | "SHIPPING_UPDATE"
-  | "PROMOTION";
+  | "PROMOTION"
+  | "NO_TOTAL";
 
 // What an extractor finds. null means "not found": an extractor must never guess.
 export type ExtractedReceipt = {

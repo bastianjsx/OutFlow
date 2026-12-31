@@ -190,6 +190,7 @@ const MERCHANT_LABEL =
 const SUBJECT_MERCHANT = [
   /\b(?:receipt|invoice|order confirmation|payment confirmation|purchase|order)\b.*?\b(?:from|at)\s+(.+)$/i,
   /\b(?:struk|invoice|faktur|bukti pembayaran|konfirmasi pembayaran|pembelian|pesanan)\b.*?\b(?:dari|di|ke|kepada)\s+(.+)$/i,
+  /\bthank you for your (?:purchase|order|payment)\s+[-–—]\s+(.+)$/i,
   /\byour\s+(.+?)\s+(?:e-?)?(?:receipt|invoice|order confirmation|payment confirmation)\b/i,
 ];
 const NOT_A_MERCHANT =
@@ -293,15 +294,20 @@ function findMoneyMove(
   subject: string,
 ): Category | null {
   const type = valueAfter(lines, /^(?:(?:transaction|transfer) type|(?:jenis|tipe) (?:transaksi|transfer))$/i);
-  if (type && /\btransfer\b/i.test(type) && !/\bqr(?:is)?\b/i.test(type)) {
-    // Shops also take payments through a virtual account. A shop we know is a purchase.
-    const isShop = /\bvirtual account\b/i.test(type) && findCategory([merchant]) !== null;
-    return isShop ? null : "TRANSFER";
-  }
   const texts = [type, merchant, description, subject].join("\n");
   // Both words are needed: "Top up Mobile Legends" is spending, "Top up GoPay" is not.
   if (TOP_UP_WORD.test(texts) && WALLET_WORD.test(texts)) return "TOP_UP";
   if (merchant && ONLY_A_WALLET.test(merchant)) return "TOP_UP";
+
+  if (type && /\btransfer\b/i.test(type) && !/\bqr(?:is)?\b/i.test(type)) {
+    if (/\bvirtual account\b/i.test(type) && merchant) {
+      // Only here, because "Dana" can also be the name of a person.
+      if (WALLET_WORD.test(merchant)) return "TOP_UP";
+      // Shops also take payments through a virtual account. A shop we know is a purchase.
+      if (findCategory([merchant])) return null;
+    }
+    return "TRANSFER";
+  }
 
   // The email greets you by name. The same name as the receiver means it is your own account.
   const greeting = lines
@@ -373,7 +379,7 @@ const SKIP_RULES: { reason: SkipReason; subject: RegExp; text?: RegExp }[] = [
   },
   {
     reason: "PAYMENT_PENDING",
-    subject: /\b(?:awaiting payment|payment (?:is )?(?:due|pending|reminder)|unpaid)\b|\b(?:menunggu|selesaikan|segera|tagihan belum) (?:pembayaran|dibayar)\b/i,
+    subject: /\b(?:awaiting payment|payment (?:is )?(?:due|pending|reminder)|upcoming payment|unpaid)\b|\b(?:menunggu|selesaikan|segera|tagihan belum) (?:pembayaran|dibayar)\b/i,
     text: /\b(?:awaiting (?:your )?payment|menunggu pembayaran|selesaikan pembayaran)\b/i,
   },
   {
@@ -383,10 +389,18 @@ const SKIP_RULES: { reason: SkipReason; subject: RegExp; text?: RegExp }[] = [
 ];
 const PROMOTION = /\b\d{1,2}\s?% (?:off|discount)\b|\b(?:diskon|promo|voucher|flash sale|special offer|penawaran)\b/i;
 
+// "Payment" is also in subjects such as "Update your payment method".
+const RECEIPT_SUBJECT =
+  /receipt|invoice|struk|\b(?:order|payment) confirmation\b|\b(?:bukti|konfirmasi) pembayaran\b/i;
+const MAYBE_RECEIPT_SUBJECT = /\b(?:payment|purchase|pembayaran|pembelian)\b/i;
+
 function findSkipReason(email: DecodedEmail, text: string, hasTotal: boolean): SkipReason | null {
   for (const rule of SKIP_RULES) {
     if (rule.subject.test(email.subject) || rule.text?.test(text)) return rule.reason;
   }
   // A real receipt can mention a promo, so only skip when there is no total.
-  return !hasTotal && PROMOTION.test(email.subject) ? "PROMOTION" : null;
+  if (hasTotal) return null;
+  if (PROMOTION.test(email.subject)) return "PROMOTION";
+  const isUnlikely = MAYBE_RECEIPT_SUBJECT.test(email.subject) && !RECEIPT_SUBJECT.test(email.subject);
+  return isUnlikely && !email.hasReceiptAttachment ? "NO_TOTAL" : null;
 }
