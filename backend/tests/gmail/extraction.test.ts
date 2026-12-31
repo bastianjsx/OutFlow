@@ -234,6 +234,13 @@ describe("Steam", () => {
     });
   });
 
+  it.each(["Steam Support", "Steam Store"])("uses Steam as the shop for %s", async (sender) => {
+    const draft = await read({
+      subject: "Thank you for your Community Market purchase", sender, text: "Date: 2026-12-27\nTotal: Rp 65 378",
+    });
+    expect(draft).toMatchObject({ merchant: "Steam", amount: "65378", category: "STEAM", flags: [] });
+  });
+
   it.each([["STEAM", "STEAMGAMES.COM"], ["OTHER", "CUCI STEAM JAYA"], ["OTHER", "STEAM MOTOR 88"]])(
     "%s: %s",
     async (category, shop) => {

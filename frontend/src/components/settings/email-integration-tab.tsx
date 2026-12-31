@@ -72,6 +72,7 @@ export function EmailIntegrationTab() {
   const [isConnecting, setIsConnecting] = useState(false)
   const [isStarting, setIsStarting] = useState(false)
   const [isDisconnecting, setIsDisconnecting] = useState(false)
+  const [isAskingReadAgain, setIsAskingReadAgain] = useState(false)
 
   const isRunning = data?.sync?.status === "RUNNING"
   const finishedAt = data?.sync?.finishedAt
@@ -109,10 +110,10 @@ export function EmailIntegrationTab() {
     }
   }, [])
 
-  async function sync() {
+  async function start(request: () => Promise<GmailSync>) {
     setIsStarting(true)
     try {
-      await api.startSync()
+      await request()
     } catch (failure) {
       // 409: already running, or not connected any more. Loading again shows which one.
       if (!(failure instanceof ApiError && failure.status === 409)) toast.error(errorMessage(failure))
@@ -121,6 +122,8 @@ export function EmailIntegrationTab() {
       reload()
     }
   }
+
+  const sync = () => start(api.startSync)
 
   async function disconnect() {
     await api.disconnectGmail()
@@ -169,6 +172,15 @@ export function EmailIntegrationTab() {
                     Reconnect Gmail
                   </Button>
                 )}
+                {isConnected && (
+                  <Button
+                    variant="outline"
+                    onClick={() => setIsAskingReadAgain(true)}
+                    disabled={isRunning || isStarting}
+                  >
+                    Read again
+                  </Button>
+                )}
                 <Button variant="outline" onClick={() => setIsDisconnecting(true)}>
                   Disconnect
                 </Button>
@@ -180,6 +192,14 @@ export function EmailIntegrationTab() {
 
       {data.sync && isConnected && <SyncResult sync={data.sync} onRetry={sync} isBusy={isStarting} />}
 
+      <ConfirmDialog
+        open={isAskingReadAgain}
+        onOpenChange={setIsAskingReadAgain}
+        title="Read waiting receipts again?"
+        description="Outflow reads their emails again to correct the shop, amount, and category. Receipts you changed yourself stay as they are. You get 7 new days to review the others."
+        confirmLabel="Read again"
+        onConfirm={() => start(api.readReceiptsAgain)}
+      />
       <ConfirmDialog
         open={isDisconnecting}
         onOpenChange={setIsDisconnecting}
@@ -283,13 +303,16 @@ function SyncResult({
             {SYNC_ERRORS[sync.errorCode ?? ""] ?? "Something went wrong during the sync. Please try again."}
           </Notice>
         )}
-        {sync.status === "COMPLETED" && sync.foundCount === 0 && <p>No new emails with receipts.</p>}
+        {sync.status === "COMPLETED" && sync.foundCount === 0 && <p>There was nothing to read.</p>}
         {sync.errorCode === "LIMIT_REACHED" && (
           <Notice tone="neutral">There are more emails. Sync again to read the rest.</Notice>
         )}
+        {sync.errorCode === "READ_AGAIN_LIMIT_REACHED" && (
+          <Notice tone="neutral">There are more receipts. Click Read again to continue.</Notice>
+        )}
         {sync.errorCode === "SOME_MESSAGES_NOT_READ" && (
           <Notice tone="warning">
-            Some emails could not be read this time. The next sync tries them again.
+            Some emails could not be read this time. Please try again later.
           </Notice>
         )}
 

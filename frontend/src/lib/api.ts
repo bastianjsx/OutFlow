@@ -115,6 +115,7 @@ export const api = {
     request<{ url: string }>("GET", "/api/gmail/connect", { credentials: "include" }),
   disconnectGmail: () => request<void>("DELETE", "/api/gmail/disconnect"),
   startSync: () => request<GmailSync>("POST", "/api/gmail/sync"),
+  readReceiptsAgain: () => request<GmailSync>("POST", "/api/gmail/receipts/read-again"),
   getLatestSync: () => request<GmailSync | null>("GET", "/api/gmail/sync-status"),
 
   listReceipts: (query: {

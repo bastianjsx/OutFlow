@@ -21,7 +21,13 @@ const MAX_FAILURES_IN_A_ROW = 3; // then Google is probably down, so stop
 // To use another extractor, change this line.
 const extractor: ReceiptExtractor = ruleExtractor;
 
-export async function startSync(userId: string) {
+const EDIT_MARGIN_MS = 5000; // saving a new receipt sets both of its times almost together
+
+// "new" looks for new emails. "again" reads the emails of waiting receipts once more, which
+// helps after the reading rules have changed.
+type SyncMode = "new" | "again";
+
+export async function startSync(userId: string, mode: SyncMode = "new") {
   await failOldSyncs(userId);
   const { sync, connection } = await db.$transaction(async (tx) => {
     // Lock the connection, so two requests at the same moment cannot both start a sync.
@@ -38,7 +44,7 @@ export async function startSync(userId: string) {
   });
 
   // Continues after the response. Vercel stops a function early unless we ask it to wait.
-  waitUntil(runSync(sync, connection));
+  waitUntil(runSync(sync, connection, mode));
   return toSyncResponse(sync);
 }
 
@@ -93,12 +99,13 @@ class SyncStopped extends Error {
 }
 
 // Never throws, because nobody waits for it.
-async function runSync(sync: GmailSync, connection: GmailConnection) {
+async function runSync(sync: GmailSync, connection: GmailConnection, mode: SyncMode) {
   let result: Prisma.GmailSyncUpdateInput;
   try {
-    const { errorCode, isComplete } = await importMessages(sync, connection);
+    const { errorCode, isComplete } =
+      mode === "new" ? await importMessages(sync, connection) : await readAgain(sync, connection);
     // Move the start point only when everything was read, so no email is missed.
-    if (isComplete) {
+    if (isComplete && mode === "new") {
       await db.gmailConnection.updateMany({
         where: { id: connection.id, connectedAt: connection.connectedAt },
         data: { lastSyncedAt: sync.startedAt },
@@ -137,8 +144,8 @@ async function importMessages(sync: GmailSync, connection: GmailConnection) {
   const query = `${RECEIPT_QUERY} after:${Math.floor(startPoint / 1000)}`;
 
   let remaining = gmailConfig.maxMessagesPerSync;
-  let failuresInARow = 0;
   let hasUnreadMessages = false;
+  const readEach = createReader(sync, connection);
   let pageToken: string | undefined;
 
   do {
@@ -148,20 +155,8 @@ async function importMessages(sync: GmailSync, connection: GmailConnection) {
     remaining -= ids.length;
     await count(sync, "foundCount", ids.length);
 
-    for (const id of ids) {
-      await stopIfDisconnected(connection);
-      const [result] = await Promise.all([
-        importMessage(gmail, userId, gmailAddress, id),
-        sleep(gmailConfig.messageDelayMs), // stay below Google's limit
-      ]);
-      if (result === "TEMPORARY_FAILURE") {
-        hasUnreadMessages = true;
-        if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) throw new SyncStopped("GOOGLE_UNAVAILABLE");
-        await count(sync, "failedCount");
-      } else {
-        failuresInARow = 0;
-        await count(sync, result);
-      }
+    if (await readEach(ids, (id) => importMessage(gmail, userId, gmailAddress, id))) {
+      hasUnreadMessages = true;
     }
 
     pageToken = page.nextPageToken;
@@ -172,6 +167,58 @@ async function importMessages(sync: GmailSync, connection: GmailConnection) {
   } while (pageToken);
 
   return { errorCode: hasUnreadMessages ? "SOME_MESSAGES_NOT_READ" : null, isComplete: !hasUnreadMessages };
+}
+
+// Reads the emails of waiting receipts again and corrects the receipts. Never adds or deletes one.
+async function readAgain(sync: GmailSync, connection: GmailConnection) {
+  const { userId, email: gmailAddress } = connection;
+  const gmail = createGmailApi(decryptToken(connection.encryptedRefreshToken, userId));
+
+  const waiting = await db.importedReceipt.findMany({
+    where: { userId, gmailAddress, status: "PENDING_REVIEW" },
+    select: { id: true, gmailMessageId: true, createdAt: true, updatedAt: true },
+    // Reading again renews createdAt, so the next time starts with the ones not read yet.
+    orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+  });
+  // Keep what the user corrected by hand.
+  const receipts = waiting.filter(
+    ({ createdAt, updatedAt }) => updatedAt.getTime() - createdAt.getTime() < EDIT_MARGIN_MS,
+  );
+  const now = receipts.slice(0, gmailConfig.maxMessagesPerSync);
+  await count(sync, "foundCount", now.length);
+
+  const notReadYet = new Set(receipts.map((receipt) => receipt.id));
+  const hasUnreadMessages = await createReader(sync, connection)(now, (receipt) => {
+    notReadYet.delete(receipt.id);
+    // Of two similar receipts only the second one gets a warning, the same as in a first import.
+    return updateFromMessage(gmail, userId, receipt, [...notReadYet]);
+  });
+
+  if (receipts.length > now.length) return { errorCode: "READ_AGAIN_LIMIT_REACHED", isComplete: false };
+  return { errorCode: hasUnreadMessages ? "SOME_MESSAGES_NOT_READ" : null, isComplete: !hasUnreadMessages };
+}
+
+type ReadResult = Exclude<Counter, "foundCount"> | "TEMPORARY_FAILURE";
+
+// Reads emails one by one, below Google's limit. Returns true when some must be tried again later.
+function createReader(sync: GmailSync, connection: GmailConnection) {
+  let failuresInARow = 0;
+  return async <T>(items: T[], read: (item: T) => Promise<ReadResult>) => {
+    let hasUnreadMessages = false;
+    for (const item of items) {
+      await stopIfDisconnected(connection);
+      const [result] = await Promise.all([read(item), sleep(gmailConfig.messageDelayMs)]);
+      if (result === "TEMPORARY_FAILURE") {
+        hasUnreadMessages = true;
+        if (++failuresInARow >= MAX_FAILURES_IN_A_ROW) throw new SyncStopped("GOOGLE_UNAVAILABLE");
+        await count(sync, "failedCount");
+      } else {
+        failuresInARow = 0;
+        await count(sync, result);
+      }
+    }
+    return hasUnreadMessages;
+  };
 }
 
 type Counter = "foundCount" | "importedCount" | "skippedCount" | "failedCount";
@@ -203,48 +250,87 @@ async function importMessage(
   userId: string,
   gmailAddress: string,
   id: string,
-): Promise<Exclude<Counter, "foundCount"> | "TEMPORARY_FAILURE"> {
-  let message: gmail_v1.Schema$Message;
-  try {
-    message = await getMessage(gmail, id);
-  } catch (error) {
-    if (!(error instanceof GmailError) || error.code === "NEEDS_RECONNECT") throw error;
-    // The email was deleted since the search, so there is nothing to read again later.
-    return error.code === "NOT_FOUND" ? "failedCount" : "TEMPORARY_FAILURE";
-  }
+): Promise<ReadResult> {
+  const message = await fetchMessage(gmail, id);
+  if (typeof message === "string") return message;
 
   const key = { userId, gmailAddress, gmailMessageId: id };
   try {
-    const email = decodeMessage(message);
-    const { items, date, amount, ...draft } = validateReceipt(await extractor.extract(email), email);
-    const receipt = {
-      ...key,
-      ...draft,
-      sender: hideCardNumbers(email.senderAddress).slice(0, 300),
-      subject: hideCardNumbers(email.subject).slice(0, 500),
-      receivedAt: email.receivedAt,
-      amount: amount === null ? null : new Prisma.Decimal(amount),
-      date: new Date(date),
-      items: items ?? Prisma.DbNull,
-      status: draft.skipReason ? ("SKIPPED" as const) : ("PENDING_REVIEW" as const),
-    };
-    const duplicate = draft.skipReason
-      ? { duplicateReceiptId: null, duplicateTransactionId: null }
-      : await findDuplicate(db, { ...receipt, amountIdr: null });
-    if (duplicate.duplicateReceiptId || duplicate.duplicateTransactionId) {
-      receipt.flags.push("POSSIBLE_DUPLICATE");
-    }
-    await db.importedReceipt.create({ data: { ...receipt, ...duplicate } });
-    return draft.skipReason ? "skippedCount" : "importedCount";
+    const receipt = await readReceipt(message, { userId });
+    await db.importedReceipt.create({ data: { ...key, ...receipt } });
+    return receipt.status === "SKIPPED" ? "skippedCount" : "importedCount";
   } catch (error) {
-    // One bad email must not stop the sync. Log only IDs, never the content.
-    console.error("Could not read Gmail message:", id, error instanceof Error ? error.name : "");
+    logUnreadable(id, error);
     const receivedAt = new Date(Number(message.internalDate) || Date.now());
     await db.importedReceipt.create({
       data: { ...key, sender: "", subject: "", receivedAt, status: "FAILED" },
     });
     return "failedCount";
   }
+}
+
+async function updateFromMessage(
+  gmail: GmailApi,
+  userId: string,
+  { id, gmailMessageId, updatedAt }: { id: string; gmailMessageId: string; updatedAt: Date },
+  ignoreIds: string[],
+): Promise<ReadResult> {
+  const message = await fetchMessage(gmail, gmailMessageId);
+  if (typeof message === "string") return message;
+
+  try {
+    const receipt = await readReceipt(message, { userId, id, ignoreIds });
+    // Changes nothing if the user reviewed or corrected the receipt in the meantime.
+    // The new createdAt gives the user the full time again to review the new details.
+    await db.importedReceipt.updateMany({
+      where: { id, updatedAt, status: "PENDING_REVIEW" },
+      data: { ...receipt, createdAt: new Date() },
+    });
+    return receipt.status === "SKIPPED" ? "skippedCount" : "importedCount";
+  } catch (error) {
+    logUnreadable(gmailMessageId, error);
+    return "failedCount"; // the receipt stays as it was
+  }
+}
+
+async function fetchMessage(gmail: GmailApi, id: string) {
+  try {
+    return await getMessage(gmail, id);
+  } catch (error) {
+    if (!(error instanceof GmailError) || error.code === "NEEDS_RECONNECT") throw error;
+    // The email was deleted since the search, so there is nothing to read again later.
+    return error.code === "NOT_FOUND" ? "failedCount" : "TEMPORARY_FAILURE";
+  }
+}
+
+async function readReceipt(
+  message: gmail_v1.Schema$Message,
+  owner: { userId: string; id?: string; ignoreIds?: string[] },
+) {
+  const email = decodeMessage(message);
+  const { items, date, amount, ...draft } = validateReceipt(await extractor.extract(email), email);
+  const receipt = {
+    ...draft,
+    sender: hideCardNumbers(email.senderAddress).slice(0, 300),
+    subject: hideCardNumbers(email.subject).slice(0, 500),
+    receivedAt: email.receivedAt,
+    amount: amount === null ? null : new Prisma.Decimal(amount),
+    date: new Date(date),
+    items: items ?? Prisma.DbNull,
+    status: draft.skipReason ? ("SKIPPED" as const) : ("PENDING_REVIEW" as const),
+  };
+  const duplicate = draft.skipReason
+    ? { duplicateReceiptId: null, duplicateTransactionId: null }
+    : await findDuplicate(db, { ...receipt, ...owner, amountIdr: null });
+  if (duplicate.duplicateReceiptId || duplicate.duplicateTransactionId) {
+    receipt.flags.push("POSSIBLE_DUPLICATE");
+  }
+  return { ...receipt, ...duplicate };
+}
+
+// One bad email must not stop the sync. Log only IDs, never the content.
+function logUnreadable(id: string, error: unknown) {
+  console.error("Could not read Gmail message:", id, error instanceof Error ? error.name : "");
 }
 
 function toSyncResponse(sync: GmailSync) {

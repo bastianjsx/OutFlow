@@ -6,7 +6,7 @@ const ONE_DAY_MS = 86_400_000;
 type Candidate = Pick<
   ImportedReceipt,
   "userId" | "merchant" | "amount" | "currency" | "amountIdr" | "date" | "transactionRef"
-> & { id?: string };
+> & { id?: string; ignoreIds?: string[] };
 
 // Looks for a similar receipt or transaction of the same user. Only reports it:
 // two equal purchases can both be real, so the user decides.
@@ -19,7 +19,7 @@ export async function findDuplicate(client: Prisma.TransactionClient, receipt: C
     userId,
     merchant: sameMerchant,
     status: { in: ["PENDING_REVIEW", "CONFIRMED"] },
-    id: receipt.id ? { not: receipt.id } : undefined,
+    id: { notIn: [...(receipt.id ? [receipt.id] : []), ...(receipt.ignoreIds ?? [])] },
   };
   const oldestFirst = { createdAt: "asc" as const };
   const nearDate = date && {

@@ -19,7 +19,9 @@ export const ruleExtractor: ReceiptExtractor = {
     const items = findItems(lines);
     const isIncome = INCOME_WORDS.test(`${email.subject}\n${text}`);
     const merchant =
-      (isIncome ? valueAfter(lines, PAYER_LABEL) : null) ?? findMerchant(lines, email.subject);
+      (isIncome ? valueAfter(lines, PAYER_LABEL) : null) ??
+      findMerchant(lines, email.subject) ??
+      (/^steam (?:support|store)$/i.test(email.senderName ?? "") ? "Steam" : null);
     const description =
       items?.map((item) => item.name).join(", ") ??
       valueAfter(lines, /^(?:item|items|description|product|produk|barang|deskripsi|keterangan|layanan)$/i, isNotTableHeader) ??

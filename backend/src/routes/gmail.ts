@@ -89,6 +89,11 @@ gmailRouter.post("/sync", async (_req, res) => {
   res.status(202).json({ data: await startSync(currentUser(res).id) });
 });
 
+// Reads the emails of waiting receipts again. Follow it with GET /sync-status too.
+gmailRouter.post("/receipts/read-again", async (_req, res) => {
+  res.status(202).json({ data: await startSync(currentUser(res).id, "again") });
+});
+
 gmailRouter.get("/sync-status", async (_req, res) => {
   res.json({ data: await getLatestSync(currentUser(res).id) });
 });

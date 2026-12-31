@@ -186,6 +186,82 @@ describe("sync", () => {
   });
 });
 
+describe("read again", () => {
+  type Item = { id: string; gmailMessageId: string; amount: number; flags: string[]; status: string };
+  const shop = (n: number, total = `${n}.000`) =>
+    receipt(`r${n}`, `Receipt from Shop ${n}`, `Date: 2026-12-10\nTotal: Rp ${total}`);
+  const items = async (auth: Auth) => {
+    const all: Item[] = (await list(auth, "?pageSize=100")).items;
+    return Object.fromEntries(all.map((item) => [item.gmailMessageId, item]));
+  };
+  async function readAgain(auth: Auth) {
+    await api.post("/api/gmail/receipts/read-again").set(auth).expect(202);
+    let latest: { status: string } | undefined;
+    await vi.waitFor(
+      async () => {
+        latest = (await api.get("/api/gmail/sync-status").set(auth)).body.data;
+        expect(latest!.status).not.toBe("RUNNING");
+      },
+      { timeout: 8000, interval: 20 },
+    );
+    return latest;
+  }
+  // Makes receipts wrong, as if older rules had read them.
+  const spoil = (userId: string) =>
+    db.$executeRaw`UPDATE "ImportedReceipt" SET amount = 1, category = 'OTHER', "createdAt" = now() - interval '3 days', "updatedAt" = now() - interval '3 days' WHERE "userId" = ${userId}`;
+
+  it("corrects waiting receipts, but not the ones you changed or reviewed", async () => {
+    const { user, auth } = await connectedUser();
+    google.messages = [shop(1), shop(2), shop(3), shop(4), shop(5)];
+    await sync(auth);
+    await spoil(user.id);
+    const before = await items(auth);
+    await api.patch(`/api/gmail/receipts/${before.r2.id}`).set(auth).send({ amount: 777 }).expect(200);
+    await api.post(`/api/gmail/receipts/${before.r3.id}/reject`).set(auth).expect(200);
+    const syncedAt = await lastSyncedAt(auth);
+    google.messages = google.messages.filter((message) => message.id !== "r4"); // deleted in Gmail
+
+    expect(await readAgain(auth)).toMatchObject({
+      status: "COMPLETED", errorCode: null, foundCount: 3, importedCount: 2, failedCount: 1,
+    });
+    const after = await items(auth);
+    expect(Object.values(after)).toHaveLength(5);
+    expect([1, 2, 3, 4, 5].map((n) => after[`r${n}`].amount)).toEqual([1000, 777, 1, 1, 5000]);
+    expect(after.r1).toMatchObject({ id: before.r1.id, status: "PENDING_REVIEW" });
+    expect(after.r3.status).toBe("REJECTED");
+    expect(await lastSyncedAt(auth)).toBe(syncedAt);
+    // The 7 days to review start again.
+    const saved = await db.importedReceipt.findUniqueOrThrow({ where: { id: before.r1.id } });
+    expect(Date.now() - saved.createdAt.getTime()).toBeLessThan(60_000);
+  });
+
+  it("warns about only one of two similar receipts", async () => {
+    const { user, auth } = await connectedUser();
+    google.messages = [coffee("c1"), coffee("c2")];
+    await sync(auth);
+    await spoil(user.id);
+    await readAgain(auth);
+    const flags = Object.values(await items(auth)).map((item) => item.flags.length);
+    expect(flags.sort()).toEqual([0, 1]);
+  });
+
+  it("continues with the rest the next time", async () => {
+    const { user, auth } = await connectedUser();
+    google.messages = [shop(1), shop(2), shop(3)];
+    await sync(auth);
+    await spoil(user.id);
+    gmailConfig.maxMessagesPerSync = 2;
+    expect(await readAgain(auth)).toMatchObject({ foundCount: 2, errorCode: "READ_AGAIN_LIMIT_REACHED" });
+    await readAgain(auth);
+    expect(Object.values(await items(auth)).map((item) => item.amount).sort()).toEqual([1000, 2000, 3000]);
+  });
+
+  it("needs a connected Gmail", async () => {
+    await api.post("/api/gmail/receipts/read-again").set((await createUser()).auth).expect(409);
+    await api.post("/api/gmail/receipts/read-again").expect(401);
+  });
+});
+
 describe("review", () => {
   async function importOne(message = coffee()) {
     const { user, auth } = await connectedUser();

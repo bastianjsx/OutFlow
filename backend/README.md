@@ -146,6 +146,7 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 | GET | `/api/gmail/receipts` | List receipts: `status`, `order` by date (`asc` or `desc`), `page`, `pageSize` (at most 100) |
 | GET | `/api/gmail/receipts/:id` | Get one receipt |
 | PATCH | `/api/gmail/receipts/:id` | Correct a receipt before confirming |
+| POST | `/api/gmail/receipts/read-again` | Read the emails of waiting receipts again, for example after the reading rules changed. Receipts you corrected stay the same. Returns 202 |
 | POST | `/api/gmail/receipts/confirm` | Confirm many: `{ "ids": [...] }` (at most 500) or `{ "all": true }`. Returns `{ confirmed, left }`; `left` still need your review |
 | POST | `/api/gmail/receipts/:id/confirm` | Create the transaction. Returns `{ receipt, transaction }` |
 | POST | `/api/gmail/receipts/:id/reject` | Reject it |
@@ -205,6 +206,7 @@ No email is imported twice, whatever its status.
 | Code | Meaning |
 |---|---|
 | `LIMIT_REACHED` | More emails are waiting. Sync again |
+| `READ_AGAIN_LIMIT_REACHED` | More receipts are waiting to be read again. Read again once more |
 | `SOME_MESSAGES_NOT_READ` | Temporary problem. The next sync tries them again |
 | `NEEDS_RECONNECT` | Access expired or was removed. Connect Gmail again |
 | `GOOGLE_UNAVAILABLE`, `TEMPORARY` | Google did not answer. Try again later |
@@ -218,7 +220,7 @@ In a sync, `foundCount` counts new emails only and `skippedCount` counts emails 
 
 **Bank emails:** BCA's "Internet Transaction Journal" is included. When the bank calls it a transfer, the category is `TRANSFER`, also to another person. A virtual account of an e-wallet is `TOP_UP`. QRIS payments, and virtual accounts of a shop that the rules know, are normal purchases. Add other banks to `BANK_EMAILS` in `src/config/gmail.ts`.
 
-**Where to change things:** the search words are in `src/config/gmail.ts`. After changing them, disconnect and connect Gmail again. Otherwise the next sync only looks at new emails, not at the last 90 days. The reading rules are in `src/services/gmail/extractReceipt.ts`. To use another extractor, implement `ReceiptExtractor` and change one line in `syncService.ts`.
+**Where to change things:** the search words are in `src/config/gmail.ts`. After changing them, disconnect and connect Gmail again. Otherwise the next sync only looks at new emails, not at the last 90 days. The reading rules are in `src/services/gmail/extractReceipt.ts`. After changing them, click **Read again** under **Email Integration** to correct the receipts that still wait. To use another extractor, implement `ReceiptExtractor` and change one line in `syncService.ts`.
 
 ## Commands
 
