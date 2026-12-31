@@ -213,6 +213,36 @@ it("reads a Midtrans payment, with an HTML code in the subject", async () => {
   });
 });
 
+describe("Steam", () => {
+  it("reads a purchase", async () => {
+    const draft = await read({
+      subject: "Thank you for your Steam purchase!",
+      sender: "Steam Support",
+      text: `Hello budi,
+        Thank you for your recent transaction on Steam.
+        Contoh Game\tRp 149 999
+        Subtotal (excl. VAT):\tRp 135 134
+        VAT at 11%:\tRp 14 865
+        Total:\tRp 149 999
+        Payment method:\tGoPay
+        Invoice:\t1234567890123456789
+        Date issued:\t14 Dec, 2026 @ 8:34pm WIB`,
+    });
+    expect(draft).toMatchObject({
+      merchant: "Steam", amount: "149999", currency: "IDR", date: "2026-12-14", category: "STEAM",
+      paymentMethod: "GoPay", flags: [], skipReason: null,
+    });
+  });
+
+  it.each([["STEAM", "STEAMGAMES.COM"], ["OTHER", "CUCI STEAM JAYA"], ["OTHER", "STEAM MOTOR 88"]])(
+    "%s: %s",
+    async (category, shop) => {
+      const text = `Transaction Type: QRIS Payment\nPayment to: ${shop}\nTotal Payment: IDR 20,000.00`;
+      expect((await read({ subject: "Internet Transaction Journal", text })).category).toBe(category);
+    },
+  );
+});
+
 describe("Google Play receipt", () => {
   // Made-up values. The item name and its second line can be in one cell or in two rows.
   it.each([
@@ -398,7 +428,8 @@ describe("numbers and dates", () => {
     ["Rp 35.000", "35000", "IDR"], ["Rp35.000,00", "35000", "IDR"], ["IDR 35,000", "35000", "IDR"],
     ["Rp. 1.250.000", "1250000", "IDR"], ["35,000 IDR", "35000", "IDR"], ["$35.00", "35", null],
     ["US$1,234.56", "1234.56", "USD"], ["S$8.5", "8.5", "SGD"], ["€1.234,56", "1234.56", "EUR"],
-    ["Rp35.000,-", "35000", "IDR"],
+    ["Rp35.000,-", "35000", "IDR"], ["Rp 149 999", "149999", "IDR"], ["Rp 1 249 999", "1249999", "IDR"],
+    ["Rp 50.000 200 pcs", "50000", "IDR"], ["Rp 50 2026", "50", "IDR"],
   ])("money %s", (text, amount, currency) => {
     expect(findMoney(text)).toMatchObject([{ amount, currency }]);
   });

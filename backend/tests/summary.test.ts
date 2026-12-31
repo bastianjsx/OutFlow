@@ -35,11 +35,11 @@ it("has correct totals when this month is January", async () => {
     { month: "2026-12", total: 500 },
     { month: "2027-01", total: 7000 },
   ]);
-  expect(summary.byCategory).toHaveLength(9);
+  expect(summary.byCategory).toHaveLength(10);
   expect(summary.byCategory).toContainEqual({ category: "FOOD_BEVERAGE", total: 3000 });
   expect(summary.byCategory).toContainEqual({ category: "TRAVEL", total: 4000 });
   expect(summary.byCategory).toContainEqual({ category: "OTHER", total: 0 });
-  expect(summary.byCategoryLastMonth).toHaveLength(9);
+  expect(summary.byCategoryLastMonth).toHaveLength(10);
   expect(summary.byCategoryLastMonth).toContainEqual({ category: "OTHER", total: 500 });
   expect(summary.recent.map((t) => t.amount)).toEqual([7000, 4000, 2000, 1000, 300]);
 });

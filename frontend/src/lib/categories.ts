@@ -6,6 +6,7 @@ export const CATEGORIES: Record<Category, { label: string; color: string }> = {
   TRANSPORTATION: { label: "Transportation", color: "var(--category-transport)" },
   SHOPPING: { label: "Shopping", color: "var(--category-shopping)" },
   ENTERTAINMENT: { label: "Entertainment", color: "var(--category-entertainment)" },
+  STEAM: { label: "Steam", color: "var(--category-steam)" },
   BILLS_UTILITIES: { label: "Bills & Utilities", color: "var(--category-bills)" },
   HEALTHCARE: { label: "Healthcare", color: "var(--category-health)" },
   EDUCATION: { label: "Education", color: "var(--category-education)" },

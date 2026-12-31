@@ -13,6 +13,7 @@ enum Category {
   TRANSPORTATION
   SHOPPING
   ENTERTAINMENT
+  STEAM // games and wallet money from the Steam store
   BILLS_UTILITIES
   HEALTHCARE
   EDUCATION

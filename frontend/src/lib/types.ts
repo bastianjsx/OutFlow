@@ -5,6 +5,7 @@ export type SpendingCategory =
   | "TRANSPORTATION"
   | "SHOPPING"
   | "ENTERTAINMENT"
+  | "STEAM"
   | "BILLS_UTILITIES"
   | "HEALTHCARE"
   | "EDUCATION"

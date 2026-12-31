@@ -190,6 +190,7 @@ const MERCHANT_LABEL =
 const SUBJECT_MERCHANT = [
   /\b(?:receipt|invoice|order confirmation|payment confirmation|purchase|order)\b.*?\b(?:from|at)\s+(.+)$/i,
   /\b(?:struk|invoice|faktur|bukti pembayaran|konfirmasi pembayaran|pembelian|pesanan)\b.*?\b(?:dari|di|ke|kepada)\s+(.+)$/i,
+  /\byour\s+(steam)\s+purchase\b/i,
   /\bthank you for your (?:purchase|order|payment)\s+[-–—]\s+(.+)$/i,
   /\byour\s+(.+?)\s+(?:e-?)?(?:receipt|invoice|order confirmation|payment confirmation)\b/i,
 ];
@@ -338,7 +339,9 @@ const CATEGORY_WORDS: Partial<Record<Category, RegExp>> = {
   SHOPPING:
     /\b(?:amazon|tokopedia|shopee|lazada|blibli|zalora|uniqlo|h&m|ikea|ebay|etsy|indomaret|alfamart|supermarket)\b/i,
   ENTERTAINMENT:
-    /\b(?:netflix|spotify|steam|disney|hbo|vidio|youtube|playstation|nintendo|xxi|cgv|cinema|bioskop|concert|konser|games?)\b/i,
+    /\b(?:netflix|spotify|disney|hbo|vidio|youtube|playstation|nintendo|xxi|cgv|cinema|bioskop|concert|konser|games?)\b/i,
+  // "Cuci steam" and "steam motor" are places that wash vehicles.
+  STEAM: /^(?!.*\b(?:cuci|motor|mobil|car wash)\b).*\bsteam(?:powered|games)?\b/i,
   BILLS_UTILITIES:
     /\b(?:pln|electricity|listrik|pdam|water bill|internet (?:bill|service|plan)|(?:tagihan|paket) internet|indihome|telkomsel|xl axiata|indosat|pulsa|bpjs|insurance|asuransi|google one|icloud)\b/i,
   HEALTHCARE:

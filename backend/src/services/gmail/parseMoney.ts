@@ -18,8 +18,12 @@ const MONEY = new RegExp(
 );
 const BARE_NUMBER = new RegExp(`^(${NUMBER})(?:,-)?$`);
 
+// Steam writes "Rp 149 999". Only for rupiah, which has no small amounts such as "Rp 149".
+const SPACED_RUPIAH = /(?<![A-Za-z])((?:Rp\.?|IDR)\s?\d{1,3})((?: \d{3})+)(?!\d)/gi;
+
 export function findMoney(text: string): Money[] {
-  return [...text.matchAll(MONEY)].flatMap((match): Money[] => {
+  const usual = text.replace(SPACED_RUPIAH, (_, start: string, rest: string) => start + rest.replaceAll(" ", "."));
+  return [...usual.matchAll(MONEY)].flatMap((match): Money[] => {
     const symbol = (match[1] ?? match[4]).toUpperCase().replace(/\.$/, "");
     const amount = parseNumber(match[2] ?? match[3]);
     if (!amount) return [];
