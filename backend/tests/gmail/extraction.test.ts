@@ -218,6 +218,9 @@ it.each([
   ["TRANSPORTATION", "Shell S Parman - KFC"],
   ["STEAM", "Steam Games"],
   ["SHOPPING", "Indomaret Rumah Sakit Contoh"],
+  ["SHOPPING", "LAWSON CAB SYAHDAN"],
+  ["SHOPPING", "CIRCLE K CONTOH"],
+  ["SHOPPING", "CK CONTOH"],
 ])("the first word of a shop name decides: %s for %s", async (category, shop) => {
   const draft = await read({ subject: "Receipt", text: `Merchant: ${shop}\nDate: 2026-12-29\nTotal: Rp 65.500` });
   expect(draft).toMatchObject({ category, flags: [] });
