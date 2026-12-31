@@ -356,11 +356,16 @@ function findService(lines: string[]) {
   TRANSPORTATION:
     /\b(?:uber|lyft|taxi|taksi|bluebird|gocar|goride|grabcar|grabbike|maxim|mrt|lrt|transjakarta|parking|parkir|toll|tol|pertamina|shell|bensin|fuel|trip with|your ride|your trip|perjalanan)\b/i,
   GROCERIES:
-    /\b(?:indomaret|alfamart|alfamidi|lawson|circle[ -]?k|ck|family ?mart|super ?indo|hypermart|minimarket|supermarket)\b/i,
+    /\b(?:indomaret|alfamart|alfamidi|lawson|circle[ -]?k|ck|family ?mart|fmi|super ?indo|hypermart|minimarket|supermarket)\b/i,
   SHOPPING:
-    /\b(?:amazon|tokopedia|shopee|lazada|blibli|zalora|uniqlo|h&m|ikea|ebay|etsy|tiktok(?: ?shop)?)\b/i,
+    /\b(?:amazon|tokopedia|shopee|lazada|blibli|zalora|ebay|etsy|tiktok(?: ?shop)?)\b/i,
   ENTERTAINMENT:
-    /\b(?:netflix|spotify|disney|hbo|vidio|youtube|playstation|nintendo|xxi|cgv|cinema|bioskop|concert|konser|games?)\b/i,
+    /\b(?:netflix|spotify|disney|hbo|vidio|youtube|xxi|cgv|cinema|bioskop|concert|konser)\b/i,
+  GAMING:
+    /\b(?:playstation|nintendo|xbox|epic games|riot games|garena|codashop|unipin|razer gold|mobile legends|free fire|pubg|valorant|roblox|genshin|hoyoverse|minecraft|gaming|games?)\b/i,
+  // "Salon mobil" is a place that cleans cars.
+  LIFESTYLE:
+    /\b(?:uniqlo|h&m|zara|erigo|eiger|ikea|informa|miniso|barber ?(?:shop)?|salon(?! mobil)|pangkas rambut|potong rambut|haircut|gym|fitness|yoga|pilates|spa|massage|pijat|skincare|sociolla|watsons)\b/i,
   // "Cuci steam" and "steam motor" are places that wash vehicles.
   STEAM:
     /(?<!\b(?:cuci|motor|mobil|car wash)\b.*)\bsteam(?:powered|games)?\b(?!.*\b(?:cuci|motor|mobil|car wash)\b)/i,

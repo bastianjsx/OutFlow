@@ -227,10 +227,10 @@ async function findWaiting(userId: string, gmailAddress: string) {
   );
 }
 
-// Categories that were added later, and the category that their shops had before.
-const NEWER_CATEGORIES: Partial<Record<Category, Category>> = {
-  ENTERTAINMENT: "STEAM",
-  SHOPPING: "GROCERIES",
+// The categories that were added later, under the category that their shops had before.
+const NEWER_CATEGORIES: Partial<Record<Category, Category[]>> = {
+  ENTERTAINMENT: ["STEAM", "GAMING"],
+  SHOPPING: ["GROCERIES", "LIFESTYLE"],
 };
 
 // Only confirmed receipts whose category can be out of date. Any other category may be a choice
@@ -363,7 +363,7 @@ async function updateConfirmedCategory(gmail: GmailApi, receipt: ConfirmedReceip
   try {
     const email = decodeMessage(message);
     const found = validateReceipt(await extractor.extract(email), email).category;
-    const isBetter = old === "OTHER" ? found !== "OTHER" : found === NEWER_CATEGORIES[old];
+    const isBetter = old === "OTHER" ? found !== "OTHER" : NEWER_CATEGORIES[old]?.includes(found);
     if (!isBetter) {
       await db.importedReceipt.updateMany({ where: { id }, data: { updatedAt: new Date() } }); // is read now
       return "importedCount";

@@ -14,6 +14,8 @@ enum Category {
   TRANSPORTATION
   SHOPPING
   ENTERTAINMENT
+  GAMING // games and game top-ups, except Steam
+  LIFESTYLE // clothes, furniture, haircuts, gym and beauty
   STEAM // the Steam store; the summary leaves this out of the totals too
   BILLS_UTILITIES
   HEALTHCARE

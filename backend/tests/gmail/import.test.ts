@@ -264,10 +264,11 @@ describe("read again", () => {
     google.messages = [
       from("mart", "Indomaret"), from("steam", "Steam"), from("other", "Lawson"), from("unknown", "Toko Contoh"),
       from("food", "Alfamart"), from("chosen", "Circle K"), from("shop", "Tokopedia"),
+      from("clothes", "Uniqlo"), from("game", "Garena"),
     ];
     await sync(auth);
     // As if older rules had read them.
-    const old = { mart: "SHOPPING", steam: "ENTERTAINMENT", food: "SHOPPING", chosen: "SHOPPING", shop: "SHOPPING" } as const;
+    const old = { mart: "SHOPPING", steam: "ENTERTAINMENT", food: "SHOPPING", chosen: "SHOPPING", shop: "SHOPPING", clothes: "SHOPPING", game: "ENTERTAINMENT" } as const;
     for (const [gmailMessageId, category] of Object.entries(old)) {
       await db.importedReceipt.updateMany({ where: { userId: user.id, gmailMessageId }, data: { category } });
     }
@@ -290,7 +291,7 @@ describe("read again", () => {
     const after = await byShop();
     expect(Object.fromEntries(Object.entries(after).map(([shop, item]) => [shop, item.category]))).toEqual({
       Indomaret: "GROCERIES", Steam: "STEAM", Lawson: "GROCERIES", "Toko Contoh": "OTHER",
-      Alfamart: "FOOD_BEVERAGE", "Circle K": "TRAVEL", Tokopedia: "SHOPPING",
+      Alfamart: "FOOD_BEVERAGE", "Circle K": "TRAVEL", Tokopedia: "SHOPPING", Uniqlo: "LIFESTYLE", Garena: "GAMING",
     });
     expect(after.Steam).toMatchObject({ amount: 7000, isExcluded: true }); // only the category changes
     expect((await items(auth)).other).toMatchObject({ status: "CONFIRMED", flags: [] });
