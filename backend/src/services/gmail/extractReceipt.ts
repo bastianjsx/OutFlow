@@ -94,11 +94,17 @@ type Total = { amount: string | null; currency: string | null; flags: ReviewFlag
 function findTotal(lines: string[], text: string): Total {
   for (const label of TOTAL_LABELS) {
     const found = lines.flatMap((line, index) => moneyAfterLabel(label, line, lines[index + 1] ?? ""));
-    const amounts = new Set(found.map((money) => `${money.amount} ${money.currency}`));
-    if (amounts.size === 0) continue;
+    if (found.length === 0) continue;
+    const amounts = new Set(found.map((money) => money.amount));
+    // "Rp9.000" and later only "9.000" is the same total, so compare only the currencies we know.
+    const currencies = new Set(found.flatMap((money) => money.currency ?? []));
     // Two different "final" totals: we cannot know which one is right.
-    if (amounts.size > 1) return { amount: null, currency: null, flags: ["AMBIGUOUS_TOTAL"] };
-    return { amount: found[0].amount, ...findCurrency(found[0], text) };
+    if (amounts.size > 1 || currencies.size > 1) {
+      return { amount: null, currency: null, flags: ["AMBIGUOUS_TOTAL"] };
+    }
+    const clearest =
+      found.find((money) => money.currency) ?? found.find((money) => money.isAmbiguousSymbol) ?? found[0];
+    return { amount: clearest.amount, ...findCurrency(clearest, text) };
   }
   return { amount: null, currency: null, flags: [] };
 }
@@ -180,7 +186,7 @@ function findDate(lines: string[], text: string, receivedAt: Date) {
 // ---------- Merchant ----------
 
 const MERCHANT_LABEL =
-  /^(?:merchant|merchant name|nama merchant|store|store name|toko|nama toko|penjual|seller|sold by|restaurant|restoran|outlet|paid to|payment to|order(?:ed)? from|pesanan dari|dibayar ke|pembayaran ke|penerima|nama penerima|transfer to|beneficiary(?: name)?|recipient(?: name)?)$/i;
+  /^(?:merchant|merchant name|nama merchant|store|store name|toko|nama toko|penjual|seller|sold by|restaurant|restoran|outlet|paid to|payment to|order(?:ed)? from|pesanan dari|dibayar ke|pembayaran ke|penerima|nama penerima|transfer to|beneficiary(?: name)?|recipient(?: name)?|company\/product name)$/i;
 const SUBJECT_MERCHANT = [
   /\b(?:receipt|invoice|order confirmation|payment confirmation|purchase|order)\b.*?\b(?:from|at)\s+(.+)$/i,
   /\b(?:struk|invoice|faktur|bukti pembayaran|konfirmasi pembayaran|pembelian|pesanan)\b.*?\b(?:dari|di|ke|kepada)\s+(.+)$/i,
@@ -279,14 +285,19 @@ const WALLET_WORD = new RegExp(String.raw`\b(?:${WALLET})\b`, "i");
 const TOP_UP_WORD = /\btop[ -]?up\b|\bisi (?:ulang )?saldo\b/i;
 const ONLY_A_WALLET = new RegExp(String.raw`^(?:${WALLET})(?: (?:top[ -]?up|customer|wallet|indonesia))*$`, "i");
 
-// Returns null for a normal purchase, and for a transfer to somebody else.
+// Returns null for a normal purchase.
 function findMoneyMove(
   lines: string[],
   merchant: string | null,
   description: string | null,
   subject: string,
 ): Category | null {
-  const type = valueAfter(lines, /^(?:transaction type|jenis transaksi|tipe transaksi)$/i);
+  const type = valueAfter(lines, /^(?:(?:transaction|transfer) type|(?:jenis|tipe) (?:transaksi|transfer))$/i);
+  if (type && /\btransfer\b/i.test(type) && !/\bqr(?:is)?\b/i.test(type)) {
+    // Shops also take payments through a virtual account. A shop we know is a purchase.
+    const isShop = /\bvirtual account\b/i.test(type) && findCategory([merchant]) !== null;
+    return isShop ? null : "TRANSFER";
+  }
   const texts = [type, merchant, description, subject].join("\n");
   // Both words are needed: "Top up Mobile Legends" is spending, "Top up GoPay" is not.
   if (TOP_UP_WORD.test(texts) && WALLET_WORD.test(texts)) return "TOP_UP";
@@ -297,7 +308,7 @@ function findMoneyMove(
     .map((line) => /^(?:hello|hi|dear|halo|hai|yth\.?)\s+([^,:\t]{3,60})/i.exec(line)?.[1])
     .find(Boolean);
   const letters = (name: string) => name.toUpperCase().replace(/[^A-Z]/g, "");
-  const isTransfer = /\btransfer\b/i.test(`${type}\n${subject}`);
+  const isTransfer = /\btransfer\b/i.test(subject);
   return isTransfer && greeting && merchant && letters(greeting) === letters(merchant) ? "TRANSFER" : null;
 }
 

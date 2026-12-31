@@ -229,12 +229,29 @@ describe("income, top-ups and transfers", () => {
     expect((await read({ subject: "Transfer masuk", text: "Dari: SITI\nJumlah transfer: Rp 5.000" })).merchant).toBe("SITI");
   });
 
-  it("a transfer to somebody else stays an expense for the user to check", async () => {
+  it("a transfer to somebody else is also a transfer", async () => {
     const draft = await read({
       subject: "Internet Transaction Journal",
       text: journal("Transaction Type: Transfer\nBeneficiary Name: SITI\nTransfer Amount: IDR 100,000.00"),
     });
-    expect(draft).toMatchObject({ merchant: "SITI", category: "OTHER", flags: ["UNCERTAIN_CATEGORY"] });
+    expect(draft).toMatchObject({ merchant: "SITI", category: "TRANSFER", flags: [] });
+  });
+
+  // Made-up values in the layout of a real BCA email.
+  it.each([
+    ["Transfer to BCA Virtual Account", "PT DOMPET ANAK BANGSA / GOPAY TOPUP", "TRANSFER", []],
+    ["Transfer to BCA Virtual Account", "PT CONTOH / TOKOPEDIA", "SHOPPING", []],
+    ["QRIS Transfer", "WARUNG CONTOH", "FOOD_BEVERAGE", []],
+    ["QRIS Transfer", "CONTOH JAYA", "OTHER", ["UNCERTAIN_CATEGORY"]],
+  ])("%s to %s is %s", async (type, company, category, flags) => {
+    const text = journal(
+      `Transfer Type\t: ${type}\nBCA Virtual Account No.\t: 70001081234567890\nName\t: GP-081234567890\n` +
+        `Company/Product Name\t: ${company}\nPay Amount\t: IDR 200,000.00\nAdmin Fee\t: IDR 1,000.00\n` +
+        "Total Payment\t: IDR 201,000.00\nDescription\t:\nReference No.\t: 9527120261225TVA63",
+    );
+    expect(await read({ subject: "Internet Transaction Journal", text })).toMatchObject({
+      merchant: company, amount: "201000", currency: "IDR", category, flags,
+    });
   });
 
   it.each([
@@ -244,6 +261,15 @@ describe("income, top-ups and transfers", () => {
   ])("%s is still spending", async (_name, subject, text) => {
     expect(["INCOME", "TOP_UP", "TRANSFER"]).not.toContain((await read({ subject, text })).category);
   });
+});
+
+it.each([
+  ["another amount", "Total Paid: Rp 9.000\nTotal Paid: 8.000"],
+  ["another currency", "Total Paid: USD 9.00\nTotal Paid: SGD 9.00"],
+])("two totals with %s stay unclear", async (_name, text) => {
+  const draft = await read({ subject: "Receipt from Shop", text });
+  expect(draft.amount).toBeNull();
+  expect(draft.flags).toContain("AMBIGUOUS_TOTAL");
 });
 
 describe("Grab receipts", () => {
@@ -267,7 +293,8 @@ describe("Grab receipts", () => {
         <div>Picked up on 17 December 2026</div><div>Booking ID: A-B1C2D3E4F5G6</div></td><td><img src="x"></td></tr></table>
       <table><tr><td>Total Paid</td><td>Rp12.500</td></tr></table>
       <p>Receipt issued by the driver <a href="x">Budi</a>.</p>
-      <table><tr><td>Breakdown</td></tr><tr><td>Fare</td><td>12.500</td></tr></table>`,
+      <table><tr><td>Breakdown</td></tr><tr><td>Fare</td><td>12.500</td></tr>
+        <tr><td>Total Paid</td><td>12.500</td></tr></table>`,
       "2026-12-17T07:29:00+07:00",
     );
     expect(draft).toMatchObject({
