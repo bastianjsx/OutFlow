@@ -119,7 +119,7 @@ On the website, open **Settings**, then **Email Integration**. Click **Connect G
 
 A sync reads fewer than 100 emails per minute because of Google's limit, so 200 emails take a little more than 2 minutes.
 
-**Automatic sync:** on Vercel, a cron job (`vercel.json`) starts a sync for every connected user once a day, between 05:00 and 06:00 in Jakarta. It only works when `CRON_SECRET` is set. New receipts still wait for your review.
+**Automatic sync:** on Vercel, a cron job (`vercel.json`) starts a sync for every connected user once a day, between 05:00 and 06:00 in Jakarta. It only works when `CRON_SECRET` is set. The same job confirms receipts that waited 7 days for your review, counted from the import. Possible duplicates and receipts with missing details keep waiting. Without the cron job, such as on your own computer, nothing is confirmed automatically.
 
 ## Endpoints
 
@@ -143,9 +143,10 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 | POST | `/api/gmail/sync` | Start a sync. Returns 202 |
 | GET | `/api/gmail/sync-status` | The latest sync, or `null` |
 | GET | `/api/cron/sync` | Daily automatic sync. Needs `Authorization: Bearer <CRON_SECRET>` instead of a user token |
-| GET | `/api/gmail/receipts` | List receipts: `status`, `page`, `pageSize` (at most 100) |
+| GET | `/api/gmail/receipts` | List receipts: `status`, `order` by date (`asc` or `desc`), `page`, `pageSize` (at most 100) |
 | GET | `/api/gmail/receipts/:id` | Get one receipt |
 | PATCH | `/api/gmail/receipts/:id` | Correct a receipt before confirming |
+| POST | `/api/gmail/receipts/confirm` | Confirm many: `{ "ids": [...] }` (at most 500) or `{ "all": true }`. Returns `{ confirmed, left }`; `left` still need your review |
 | POST | `/api/gmail/receipts/:id/confirm` | Create the transaction. Returns `{ receipt, transaction }` |
 | POST | `/api/gmail/receipts/:id/reject` | Reject it |
 

@@ -15,6 +15,7 @@ import {
 } from "../services/gmail/connectionService.js";
 import {
   confirmReceipt,
+  confirmReceipts,
   getReceipt,
   listReceipts,
   rejectReceipt,
@@ -94,6 +95,7 @@ gmailRouter.get("/sync-status", async (_req, res) => {
 
 const listSchema = z.strictObject({
   status: z.enum(ReceiptStatus).optional(),
+  order: z.enum(["asc", "desc"]).default("desc"),
   page: z.coerce.number().int().min(1).max(100_000).default(1),
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
@@ -121,6 +123,18 @@ gmailRouter.param("id", (_req, _res, next, id) => {
 gmailRouter.get("/receipts", async (req, res) => {
   const query = listSchema.parse(req.query);
   res.json({ data: await listReceipts(currentUser(res).id, query) });
+});
+
+// Either some receipts, or all that wait for review.
+const confirmManySchema = z.union([
+  z.strictObject({ ids: z.array(z.uuid()).min(1).max(500) }),
+  z.strictObject({ all: z.literal(true) }),
+]);
+
+gmailRouter.post("/receipts/confirm", async (req, res) => {
+  const body = confirmManySchema.parse(req.body);
+  const ids = "ids" in body ? body.ids : undefined;
+  res.json({ data: await confirmReceipts(currentUser(res).id, ids) });
 });
 
 gmailRouter.get("/receipts/:id", async (req, res) => {

@@ -10,7 +10,7 @@ Outflow is a personal expense tracker. It shows where your money goes each month
 
 - **Dashboard:** spending this month and last month, income, the top category, and a chart of the last 6 months.
 - **Transactions:** add, edit, delete, search, filter and sort. Amounts are in rupiah.
-- **Receipts from Gmail:** Outflow finds receipt emails and reads the shop, amount, date and category. You check each one before it counts as an expense.
+- **Receipts from Gmail:** Outflow finds receipt emails and reads the shop, amount, date and category. You check them one by one or confirm many at once. What you do not review within 7 days is confirmed automatically, except possible duplicates and receipts with missing details.
 - **Analytics:** spending per category, compared with last month.
 - **Daily sync:** new receipts are collected every morning.
 
@@ -24,6 +24,7 @@ flowchart LR
     B --> C[You check and correct it]
     C -->|Confirm| D[Saved as a transaction]
     C -->|Reject| E[Not counted]
+    B -->|Not reviewed for 7 days| D
 ```
 
 Emails are read with fixed rules, not with AI. When something is missing or unclear, such as two different totals or a possible duplicate, Outflow shows a warning instead of guessing silently.

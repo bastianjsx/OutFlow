@@ -1,5 +1,7 @@
 // Words for the codes that the backend sends with receipts.
 
+import type { Receipt } from "@/lib/types"
+
 export type ReceiptField = "merchant" | "amount" | "currency" | "date" | "category" | "receipt"
 
 // "short" is for lists. "message" is shown next to the field.
@@ -69,6 +71,11 @@ export function getWarning(flag: string) {
 export function getWarnings(flags: string[], field: ReceiptField) {
   const messages = flags.map(getWarning).filter((warning) => warning.field === field)
   return [...new Set(messages.map((warning) => warning.message))]
+}
+
+// The backend refuses to confirm a receipt without these.
+export function hasAllDetails({ amount, currency, amountIdr }: Receipt) {
+  return amount !== null && currency !== null && (currency === "IDR" || amountIdr !== null)
 }
 
 const SKIP_REASONS: Record<string, string> = {

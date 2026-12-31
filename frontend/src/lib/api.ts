@@ -117,8 +117,12 @@ export const api = {
   startSync: () => request<GmailSync>("POST", "/api/gmail/sync"),
   getLatestSync: () => request<GmailSync | null>("GET", "/api/gmail/sync-status"),
 
-  listReceipts: (query: { status: ReceiptStatus; page?: number; pageSize?: number }) =>
-    request<Page<Receipt>>("GET", "/api/gmail/receipts", { query }),
+  listReceipts: (query: {
+    status: ReceiptStatus
+    order?: "asc" | "desc" // by the date of the receipt
+    page?: number
+    pageSize?: number
+  }) => request<Page<Receipt>>("GET", "/api/gmail/receipts", { query }),
   getReceipt: (id: string) =>
     request<Receipt>("GET", `/api/gmail/receipts/${encodeURIComponent(id)}`),
   updateReceipt: (id: string, body: ReceiptChanges) =>
@@ -128,5 +132,8 @@ export const api = {
       "POST",
       `/api/gmail/receipts/${id}/confirm`
     ),
+  // "left" still wait, because details are missing or they may already be saved.
+  confirmReceipts: (body: { ids: string[] } | { all: true }) =>
+    request<{ confirmed: number; left: number }>("POST", "/api/gmail/receipts/confirm", { body }),
   rejectReceipt: (id: string) => request<Receipt>("POST", `/api/gmail/receipts/${id}/reject`),
 }

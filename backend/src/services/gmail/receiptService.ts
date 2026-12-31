@@ -22,15 +22,19 @@ type ReceiptChanges = {
   category?: Category;
 };
 
-type ListOptions = { status?: ReceiptStatus; page: number; pageSize: number };
+type ListOptions = { status?: ReceiptStatus; order: "asc" | "desc"; page: number; pageSize: number };
 
-export async function listReceipts(userId: string, { status, page, pageSize }: ListOptions) {
+// How long you have to review a receipt before it is confirmed automatically.
+const REVIEW_TIME_MS = 7 * 86_400_000;
+
+export async function listReceipts(userId: string, { status, order, page, pageSize }: ListOptions) {
   // Emails that are not purchases are hidden unless you ask for them.
   const where = { userId, status: status ?? { not: "SKIPPED" as const } };
   const [receipts, total] = await Promise.all([
     db.importedReceipt.findMany({
       where,
-      orderBy: [{ receivedAt: "desc" }, { id: "asc" }],
+      // The rest decides the order on the same day, so no receipt is shown twice between pages.
+      orderBy: [{ date: { sort: order, nulls: "last" } }, { receivedAt: order }, { id: "asc" }],
       skip: (page - 1) * pageSize,
       take: pageSize,
     }),
@@ -93,14 +97,74 @@ export async function updateReceipt(userId: string, id: string, changes: Receipt
 export async function confirmReceipt(userId: string, id: string) {
   // One database transaction: if anything fails, nothing is saved.
   return db.$transaction(async (tx) => {
-    const receipt = await lockPendingReceipt(tx, userId, id);
-    const transaction = await createTransaction(userId, toTransactionInput(receipt), "EMAIL", tx);
-    const confirmed = await tx.importedReceipt.update({
-      where: { id },
-      data: { status: "CONFIRMED", transactionId: transaction.id },
-    });
-    return { receipt: toReceiptResponse(confirmed), transaction };
+    return saveAsTransaction(tx, await lockPendingReceipt(tx, userId, id));
   });
+}
+
+async function saveAsTransaction(tx: Prisma.TransactionClient, receipt: ImportedReceipt) {
+  const transaction = await createTransaction(receipt.userId, toTransactionInput(receipt), "EMAIL", tx);
+  const confirmed = await tx.importedReceipt.update({
+    where: { id: receipt.id },
+    data: { status: "CONFIRMED", transactionId: transaction.id },
+  });
+  return { receipt: toReceiptResponse(confirmed), transaction };
+}
+
+// Confirms the given receipts, or every waiting receipt when there are no IDs.
+// "left" is how many of them still wait, because they need a closer look.
+export async function confirmReceipts(userId: string, ids?: string[]) {
+  const where = { userId, id: ids && { in: ids }, status: "PENDING_REVIEW" as const };
+  const receipts = await db.importedReceipt.findMany({ where, select: { id: true } });
+  let confirmed = 0;
+  for (const { id } of receipts) {
+    if (await confirmIfClear(userId, id)) confirmed++;
+  }
+  return { confirmed, left: receipts.length - confirmed };
+}
+
+// For the daily job. Counts from the import, not from the email: the first sync finds emails
+// of 90 days, and you must get the time to review those too.
+export async function confirmOldReceipts() {
+  const receipts = await db.importedReceipt.findMany({
+    where: { status: "PENDING_REVIEW", createdAt: { lte: new Date(Date.now() - REVIEW_TIME_MS) } },
+    select: { id: true, userId: true },
+    orderBy: { createdAt: "asc" },
+  });
+  let confirmed = 0;
+  for (const { id, userId } of receipts) {
+    try {
+      if (await confirmIfClear(userId, id)) confirmed++;
+    } catch (error) {
+      // One bad receipt must not stop the others. Log only IDs, never the content.
+      console.error("Could not confirm receipt:", id, error instanceof Error ? error.name : "");
+    }
+  }
+  return confirmed;
+}
+
+// Used when nobody looks at each receipt. Returns false, and leaves the receipt waiting, when
+// details are missing or when the same purchase may already be saved.
+async function confirmIfClear(userId: string, id: string) {
+  try {
+    return await db.$transaction(async (tx) => {
+      const receipt = await lockPendingReceipt(tx, userId, id);
+      if (receipt.flags.includes("POSSIBLE_DUPLICATE")) return false;
+
+      // Check again: you may have added the purchase by hand after the import.
+      const duplicate = await findDuplicate(tx, receipt);
+      if (duplicate.duplicateTransactionId) {
+        const flags = [...receipt.flags, "POSSIBLE_DUPLICATE"];
+        await tx.importedReceipt.update({ where: { id }, data: { ...duplicate, flags } });
+        return false;
+      }
+      await saveAsTransaction(tx, receipt);
+      return true;
+    });
+  } catch (error) {
+    // ZodError: details are missing. AppError: reviewed somewhere else at the same moment.
+    if (error instanceof ZodError || error instanceof AppError) return false;
+    throw error;
+  }
 }
 
 export async function rejectReceipt(userId: string, id: string) {

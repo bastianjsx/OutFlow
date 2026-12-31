@@ -2,6 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { Router } from "express";
 import { env } from "../config/env.js";
 import { AppError } from "../middleware/errorHandler.js";
+import { confirmOldReceipts } from "../services/gmail/receiptService.js";
 import { startAllSyncs } from "../services/gmail/syncService.js";
 
 export const cronRouter = Router();
@@ -12,7 +13,8 @@ cronRouter.get("/sync", async (req, res) => {
   if (!env.CRON_SECRET || !isSame(req.headers.authorization ?? "", expected)) {
     throw new AppError(401, "Not allowed");
   }
-  res.status(202).json({ data: { started: await startAllSyncs() } });
+  const started = await startAllSyncs();
+  res.status(202).json({ data: { started, confirmed: await confirmOldReceipts() } });
 });
 
 // Compares in constant time, so the answer time says nothing about the secret.

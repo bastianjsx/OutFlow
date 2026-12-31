@@ -3,13 +3,27 @@
 import { useCallback, useState } from "react"
 import Link from "next/link"
 import { useRouter, useSearchParams } from "next/navigation"
+import { CheckIcon, Loader2Icon } from "lucide-react"
+import { toast } from "sonner"
 import { CategoryBadge } from "@/components/category"
+import { ConfirmDialog } from "@/components/confirm-dialog"
 import { EmptyState } from "@/components/empty-state"
 import { ErrorState } from "@/components/error-state"
+import { LinkButton } from "@/components/link-button"
 import { MerchantAvatar } from "@/components/merchant-avatar"
 import { Pager } from "@/components/pager"
 import { WarningBadges } from "@/components/receipts/receipt-badges"
+import { useSession } from "@/components/session-provider"
 import { RowsSkeleton } from "@/components/skeletons"
+import { Button } from "@/components/ui/button"
+import { Checkbox } from "@/components/ui/checkbox"
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select"
 import {
   Table,
   TableBody,
@@ -20,8 +34,9 @@ import {
 } from "@/components/ui/table"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
 import { useLoad } from "@/hooks/use-load"
-import { api } from "@/lib/api"
+import { api, ApiError, errorMessage } from "@/lib/api"
 import { formatDate, formatMoney } from "@/lib/format"
+import { hasAllDetails } from "@/lib/receipts"
 import type { Receipt, ReceiptStatus } from "@/lib/types"
 import { cn } from "@/lib/utils"
 
@@ -58,23 +73,198 @@ export function ReceiptsPageClient() {
   )
 }
 
+type Order = "desc" | "asc"
+
+const ORDER_OPTIONS: { value: Order; label: string }[] = [
+  { value: "desc", label: "Newest first" },
+  { value: "asc", label: "Oldest first" },
+]
+
+// What the rows need for selecting and confirming. Only used under "Needs review".
+type Review = {
+  isSelected: (id: string) => boolean
+  onSelect: (id: string, isSelected: boolean) => void
+  busyId: string | null
+  isBusy: boolean
+  onConfirm: (receipt: Receipt) => void
+}
+
+const countReceipts = (count: number) => `${count} ${count === 1 ? "receipt" : "receipts"}`
+
 function ReceiptList({ status, emptyTitle }: { status: ReceiptStatus; emptyTitle: string }) {
+  const { refreshPendingCount } = useSession()
   const [page, setPage] = useState(1)
-  const load = useCallback(() => api.listReceipts({ status, page }), [status, page])
+  const [order, setOrder] = useState<Order>("desc")
+  // "all" also covers the receipts on the other pages.
+  const [selected, setSelected] = useState<ReadonlySet<string> | "all">(new Set<string>())
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [duplicate, setDuplicate] = useState<Receipt | null>(null)
+  const [isAsking, setIsAsking] = useState(false)
+  const load = useCallback(() => api.listReceipts({ status, order, page }), [status, order, page])
   const { data, error, isLoading, reload } = useLoad(load)
 
   if (error) return <ErrorState message={error} onRetry={reload} />
   if (!data) return <RowsSkeleton />
-  if (data.items.length === 0) return <NoReceipts title={emptyTitle} />
+  if (data.total === 0) return <NoReceipts title={emptyTitle} />
+
+  const pageIds = data.items.map((receipt) => receipt.id)
+  const selectedCount = selected === "all" ? data.total : selected.size
+  const isSelected = (id: string) => selected === "all" || selected.has(id)
+  const isPageSelected = pageIds.length > 0 && pageIds.every(isSelected)
+
+  function select(ids: string[], isOn: boolean) {
+    // After "all", continue with only the receipts you can see.
+    const next = new Set(selected === "all" ? pageIds : selected)
+    for (const id of ids) {
+      if (isOn) next.add(id)
+      else next.delete(id)
+    }
+    setSelected(next)
+  }
+
+  function refresh() {
+    refreshPendingCount()
+    reload()
+  }
+
+  async function confirmOne(receipt: Receipt) {
+    try {
+      await api.confirmReceipt(receipt.id)
+      toast.success(`${getName(receipt)} saved as a transaction`)
+    } catch (failure) {
+      // 409: already reviewed, for example in another tab. The list then only needs a refresh.
+      if (!(failure instanceof ApiError && failure.status === 409)) throw failure
+      toast.info("This receipt was already reviewed.")
+    }
+    if (selected !== "all") select([receipt.id], false)
+    // This was the only receipt on the last page.
+    if (pageIds.length === 1 && page > 1) setPage(page - 1)
+    refresh()
+  }
+
+  async function confirmQuickly(receipt: Receipt) {
+    if (receipt.flags.includes("POSSIBLE_DUPLICATE")) {
+      setDuplicate(receipt)
+      return
+    }
+    setBusyId(receipt.id)
+    try {
+      await confirmOne(receipt)
+    } catch (failure) {
+      toast.error(errorMessage(failure))
+    }
+    setBusyId(null)
+  }
+
+  async function confirmSelected() {
+    const { confirmed, left } = await api.confirmReceipts(
+      selected === "all" ? { all: true } : { ids: [...selected] }
+    )
+    if (confirmed > 0) toast.success(`${countReceipts(confirmed)} saved as transactions`)
+    if (left > 0) {
+      toast.info(`${countReceipts(left)} left for you to check`, {
+        description: "Details are missing, or the purchase may already be saved.",
+      })
+    }
+    setSelected(new Set())
+    setPage(1)
+    refresh()
+  }
+
+  const review: Review | undefined =
+    status === "PENDING_REVIEW"
+      ? {
+          isSelected,
+          onSelect: (id, isOn) => select([id], isOn),
+          busyId,
+          isBusy: busyId !== null || isLoading,
+          onConfirm: confirmQuickly,
+        }
+      : undefined
 
   return (
     <div
       aria-busy={isLoading}
       className={cn("space-y-4 transition-opacity", isLoading && "opacity-60")}
     >
-      <ReceiptCards receipts={data.items} />
-      <ReceiptTable receipts={data.items} />
+      {review && (
+        <p className="text-sm text-muted-foreground">
+          Receipts you do not review within 7 days are confirmed automatically. Receipts with missing
+          details and possible duplicates keep waiting for you.
+        </p>
+      )}
+      <div className="flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
+        {review && (
+          <>
+            <label className="flex cursor-pointer items-center gap-2 pl-3 text-sm">
+              <Checkbox
+                checked={isPageSelected}
+                indeterminate={!isPageSelected && selectedCount > 0}
+                onCheckedChange={(isOn) => select(pageIds, isOn)}
+              />
+              {selectedCount > 0 ? `${selectedCount} selected` : "Select page"}
+            </label>
+            {selected !== "all" && isPageSelected && data.total > selectedCount && (
+              <Button variant="link" size="sm" onClick={() => setSelected("all")}>
+                Select all {data.total}
+              </Button>
+            )}
+            {selectedCount > 0 && (
+              <>
+                <Button size="sm" disabled={review.isBusy} onClick={() => setIsAsking(true)}>
+                  <CheckIcon aria-hidden />
+                  Confirm selected
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setSelected(new Set())}>
+                  Clear
+                </Button>
+              </>
+            )}
+          </>
+        )}
+        <Select
+          items={ORDER_OPTIONS}
+          value={order}
+          onValueChange={(value) => {
+            if (!value) return
+            setOrder(value)
+            setPage(1)
+          }}
+        >
+          <SelectTrigger aria-label="Sort by date" className="ml-auto">
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            {ORDER_OPTIONS.map((option) => (
+              <SelectItem key={option.value} value={option.value}>
+                {option.label}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+      <ReceiptCards receipts={data.items} review={review} />
+      <ReceiptTable receipts={data.items} review={review} />
       <Pager page={data.page} pageSize={data.pageSize} total={data.total} onChange={setPage} />
+
+      <ConfirmDialog
+        open={isAsking}
+        onOpenChange={setIsAsking}
+        title={`Confirm ${countReceipts(selectedCount)}?`}
+        description="They are saved as transactions. Receipts with missing details and possible duplicates are left for you to check."
+        confirmLabel="Confirm"
+        onConfirm={confirmSelected}
+      />
+      <ConfirmDialog
+        open={duplicate !== null}
+        onOpenChange={(open) => !open && setDuplicate(null)}
+        title="Save it anyway?"
+        description="This may already be saved. If you confirm, you may count the same purchase twice."
+        confirmLabel="Yes, save it"
+        onConfirm={async () => {
+          if (duplicate) await confirmOne(duplicate)
+        }}
+      />
     </div>
   )
 }
@@ -123,29 +313,85 @@ const getDate = (receipt: Receipt) => (receipt.date ? formatDate(receipt.date) :
 const getAmount = (receipt: Receipt) =>
   receipt.amount === null ? "No total" : formatMoney(receipt.amount, receipt.currency)
 
+// "relative" keeps these above the link that covers the whole row.
+function SelectReceipt({ receipt, review }: { receipt: Receipt; review: Review }) {
+  return (
+    <Checkbox
+      aria-label={`Select ${getName(receipt)}`}
+      className="relative z-10"
+      checked={review.isSelected(receipt.id)}
+      onCheckedChange={(isOn) => review.onSelect(receipt.id, isOn)}
+    />
+  )
+}
+
+function QuickConfirm({ receipt, review }: { receipt: Receipt; review: Review }) {
+  if (!hasAllDetails(receipt)) {
+    return (
+      <span className="relative z-10">
+        <LinkButton
+          href={`/receipts/${receipt.id}`}
+          variant="ghost"
+          size="sm"
+          aria-label={`Fill in ${getName(receipt)}`}
+        >
+          Fill in
+        </LinkButton>
+      </span>
+    )
+  }
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="relative z-10"
+      disabled={review.isBusy}
+      aria-label={`Confirm ${getName(receipt)}`}
+      onClick={() => review.onConfirm(receipt)}
+    >
+      {review.busyId === receipt.id ? (
+        <Loader2Icon aria-hidden className="animate-spin" />
+      ) : (
+        <CheckIcon aria-hidden />
+      )}
+      Confirm
+    </Button>
+  )
+}
+
+type RowsProps = { receipts: Receipt[]; review?: Review }
+
 // Phones and small screens
-function ReceiptCards({ receipts }: { receipts: Receipt[] }) {
+function ReceiptCards({ receipts, review }: RowsProps) {
   return (
     <ul className="space-y-2 lg:hidden">
       {receipts.map((receipt) => (
-        <li key={receipt.id}>
-          <Link
-            href={`/receipts/${receipt.id}`}
-            className="block space-y-2 rounded-xl bg-card p-3 ring-1 ring-foreground/10 outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-          >
-            <span className="flex items-center gap-3">
-              <MerchantAvatar merchant={getName(receipt)} />
-              <span className="min-w-0 flex-1">
-                <span className="block truncate font-medium">{getName(receipt)}</span>
-                <span className="block text-xs text-muted-foreground">{getDate(receipt)}</span>
-              </span>
-              <span className="font-semibold whitespace-nowrap tabular-nums">{getAmount(receipt)}</span>
-            </span>
-            <span className="flex flex-wrap gap-1.5">
+        // The link covers the whole card, and the keyboard can reach it.
+        <li
+          key={receipt.id}
+          className="relative space-y-2 rounded-xl bg-card p-3 ring-1 ring-foreground/10 has-[a:focus-visible]:ring-3 has-[a:focus-visible]:ring-ring/50"
+        >
+          <div className="flex items-center gap-3">
+            {review && <SelectReceipt receipt={receipt} review={review} />}
+            <MerchantAvatar merchant={getName(receipt)} />
+            <div className="min-w-0 flex-1">
+              <Link
+                href={`/receipts/${receipt.id}`}
+                className="block truncate font-medium outline-none after:absolute after:inset-0"
+              >
+                {getName(receipt)}
+              </Link>
+              <p className="text-xs text-muted-foreground">{getDate(receipt)}</p>
+            </div>
+            <p className="font-semibold whitespace-nowrap tabular-nums">{getAmount(receipt)}</p>
+          </div>
+          <div className="flex items-end justify-between gap-2">
+            <div className="flex flex-wrap gap-1.5">
               {receipt.category && <CategoryBadge category={receipt.category} />}
               <WarningBadges receipt={receipt} />
-            </span>
-          </Link>
+            </div>
+            {review && <QuickConfirm receipt={receipt} review={review} />}
+          </div>
         </li>
       ))}
     </ul>
@@ -153,23 +399,38 @@ function ReceiptCards({ receipts }: { receipts: Receipt[] }) {
 }
 
 // Larger screens
-function ReceiptTable({ receipts }: { receipts: Receipt[] }) {
+function ReceiptTable({ receipts, review }: RowsProps) {
   return (
     <div className="hidden overflow-hidden rounded-xl ring-1 ring-foreground/10 lg:block">
       <Table className="table-fixed">
         <TableHeader>
           <TableRow>
+            {review && (
+              <TableHead className="w-9 pl-3">
+                <span className="sr-only">Select</span>
+              </TableHead>
+            )}
             <TableHead className="pl-3">Merchant</TableHead>
             <TableHead className="w-28">Date</TableHead>
             <TableHead className="w-40">Category</TableHead>
             <TableHead className="hidden w-52 xl:table-cell">Please check</TableHead>
             <TableHead className="w-36 pr-3 text-right">Amount</TableHead>
+            {review && (
+              <TableHead className="w-28">
+                <span className="sr-only">Actions</span>
+              </TableHead>
+            )}
           </TableRow>
         </TableHeader>
         <TableBody>
           {receipts.map((receipt) => (
             // The link covers the whole row, and the keyboard can reach it.
             <TableRow key={receipt.id} className="relative">
+              {review && (
+                <TableCell className="pl-3">
+                  <SelectReceipt receipt={receipt} review={review} />
+                </TableCell>
+              )}
               <TableCell className="pl-3">
                 <div className="flex items-center gap-2.5">
                   <MerchantAvatar merchant={getName(receipt)} />
@@ -199,6 +460,11 @@ function ReceiptTable({ receipts }: { receipts: Receipt[] }) {
               <TableCell className="pr-3 text-right font-semibold tabular-nums">
                 {getAmount(receipt)}
               </TableCell>
+              {review && (
+                <TableCell className="pr-3 text-right">
+                  <QuickConfirm receipt={receipt} review={review} />
+                </TableCell>
+              )}
             </TableRow>
           ))}
         </TableBody>

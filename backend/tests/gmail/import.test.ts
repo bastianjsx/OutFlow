@@ -297,6 +297,83 @@ describe("review", () => {
   });
 });
 
+describe("many receipts", () => {
+  type Item = { id: string; gmailMessageId: string; status: string; flags: string[] };
+  const shop = (n: number, day: number) =>
+    receipt(`b${n}`, `Receipt from Shop ${n}`, `Date: 2026-12-${day}\nTotal: Rp ${n}.000`);
+  const names = (items: Item[]) => items.map((item) => item.gmailMessageId);
+  const confirmMany = (auth: Auth, body: object) => api.post("/api/gmail/receipts/confirm").set(auth).send(body);
+  const waiting = async (auth: Auth) => names((await list(auth, "?status=PENDING_REVIEW")).items).sort();
+  const transactionCount = async (auth: Auth) => (await api.get("/api/transactions").set(auth)).body.data.total;
+
+  // b1 to b3 are fine, "none" has no total, and "copy" looks the same as b1.
+  async function importMany() {
+    const { user, auth } = await connectedUser();
+    google.messages = [shop(1, 10), shop(2, 20), shop(3, 15), receipt("none", "Receipt from Shop 4", "Date: 2026-12-01")];
+    await sync(auth);
+    google.messages.push(receipt("copy", "Receipt from Shop 1", "Date: 2026-12-10\nTotal: Rp 1.000"));
+    await sync(auth);
+    return { user, auth, items: (await list(auth)).items as Item[] };
+  }
+
+  it("sorts by the date of the receipt", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [shop(1, 10), shop(2, 20), shop(3, 15)];
+    await sync(auth);
+    expect(names((await list(auth)).items)).toEqual(["b2", "b3", "b1"]);
+    expect(names((await list(auth, "?order=asc")).items)).toEqual(["b1", "b3", "b2"]);
+    expect((await api.get("/api/gmail/receipts?order=up").set(auth)).status).toBe(400);
+  });
+
+  it("confirms the chosen receipts only", async () => {
+    const { auth, items } = await importMany();
+    const ids = items.filter((item) => ["b1", "b2", "none"].includes(item.gmailMessageId)).map((item) => item.id);
+    const res = await confirmMany(auth, { ids }).expect(200);
+    expect(res.body.data).toEqual({ confirmed: 2, left: 1 });
+    expect(await waiting(auth)).toEqual(["b3", "copy", "none"]);
+    expect(await transactionCount(auth)).toBe(2);
+    expect((await confirmMany(auth, { ids: ids.slice(0, 2) })).body.data.confirmed).toBe(0); // only once
+    expect(await transactionCount(auth)).toBe(2);
+  });
+
+  it("confirms all, but leaves unclear receipts and other users alone", async () => {
+    const other = await importMany();
+    const { auth, items } = await importMany();
+    const manual = { merchant: "Shop 3", amount: 3000, date: "2026-12-15", category: "OTHER" };
+    await api.post("/api/transactions").set(auth).send(manual).expect(201); // added after the import
+
+    expect((await confirmMany(auth, { all: true })).body.data).toEqual({ confirmed: 2, left: 3 });
+    expect(await waiting(auth)).toEqual(["b3", "copy", "none"]);
+    const b3 = items.find((item) => item.gmailMessageId === "b3")!;
+    expect((await api.get(`/api/gmail/receipts/${b3.id}`).set(auth)).body.data.flags).toContain("POSSIBLE_DUPLICATE");
+
+    await confirmMany(auth, { ids: other.items.map((item) => item.id) }).expect(200);
+    expect(await waiting(other.auth)).toHaveLength(5);
+  });
+
+  it("refuses bad input", async () => {
+    const { auth } = await createUser();
+    for (const body of [{}, { ids: [] }, { ids: ["x"] }, { all: false }, { all: true, ids: [randomUUID()] }]) {
+      expect((await confirmMany(auth, body)).status).toBe(400);
+    }
+    expect((await api.post("/api/gmail/receipts/confirm").send({ all: true })).status).toBe(401);
+  });
+
+  it("the daily job confirms receipts that waited a week, also without Gmail", async () => {
+    const { user, auth, items } = await importMany();
+    const daysAgo = (days: number) => new Date(Date.now() - days * 86_400_000);
+    await db.importedReceipt.updateMany({ where: { userId: user.id }, data: { createdAt: daysAgo(7.1) } });
+    const b2 = items.find((item) => item.gmailMessageId === "b2")!;
+    await db.importedReceipt.update({ where: { id: b2.id }, data: { createdAt: daysAgo(6.9) } });
+    await db.gmailConnection.deleteMany();
+
+    const secret = { Authorization: `Bearer ${process.env.CRON_SECRET}` };
+    const res = await api.get("/api/cron/sync").set(secret).expect(202);
+    expect(res.body.data).toEqual({ started: 0, confirmed: 2 });
+    expect(await waiting(auth)).toEqual(["b2", "copy", "none"]);
+  });
+});
+
 describe("possible duplicates", () => {
   it("finds the same reference, and the same amount one day apart", async () => {
     const { auth } = await connectedUser();
@@ -361,7 +438,7 @@ it("the daily sync needs the secret and syncs every connected user", async () =>
 
   const secret = { Authorization: `Bearer ${process.env.CRON_SECRET}` };
   const res = await api.get("/api/cron/sync").set(secret).expect(202);
-  expect(res.body.data).toEqual({ started: 2 });
+  expect(res.body.data).toEqual({ started: 2, confirmed: 0 });
   for (const { auth } of users) {
     await vi.waitFor(async () =>
       expect((await api.get("/api/gmail/sync-status").set(auth)).body.data.status).toBe("COMPLETED"),
