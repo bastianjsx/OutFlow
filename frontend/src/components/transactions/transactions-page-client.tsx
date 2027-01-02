@@ -31,7 +31,7 @@ import { cn } from "@/lib/utils"
 
 function toQuery(filters: Filters): TransactionFilterQuery {
   const [sortBy, order] = filters.sort.split("-") as ["date" | "amount", "asc" | "desc"]
-  // While you type a year, the input gives dates such as 0002-01-01. Ignore those.
+  // Anybody can type a date such as 0002-01-01 in the address. Ignore those.
   const day = (value: string) => (value >= "1900-01-01" ? value : undefined)
   return {
     search: filters.search.trim(),

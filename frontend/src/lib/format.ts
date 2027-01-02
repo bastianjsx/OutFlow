@@ -62,6 +62,21 @@ export function formatDate(date: string) {
   return formatDay(date, { day: "numeric", month: "short", year: "numeric" })
 }
 
+// For screen readers: "Thursday 31 December 2026".
+export function formatLongDate(date: string) {
+  return formatDay(date, { weekday: "long", day: "numeric", month: "long", year: "numeric" })
+}
+
+// As short as possible: "1–31 Dec 2026" or "28 Dec 2026 – 3 Jan 2027".
+export function formatDateRange(from: string, to: string) {
+  return new Intl.DateTimeFormat("en-GB", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "UTC",
+  }).formatRange(new Date(from), new Date(to))
+}
+
 // The heading above the transactions of one day.
 export function formatDayHeading(date: string) {
   const daysAgo = Math.round((Date.parse(today()) - Date.parse(date)) / 86_400_000)
@@ -76,6 +91,11 @@ export function formatMonth(month: string) {
 
 export function formatShortMonth(month: string) {
   return formatDay(`${month}-01`, { month: "short" })
+}
+
+// "December"
+export function formatMonthOnly(month: string) {
+  return formatDay(`${month}-01`, { month: "long" })
 }
 
 // "This month", "Last month" or "Nov 2026".

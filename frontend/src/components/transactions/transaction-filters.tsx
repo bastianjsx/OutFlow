@@ -2,6 +2,7 @@
 
 import { SearchIcon } from "lucide-react"
 import { CategoryDot } from "@/components/category"
+import { DateRangePicker } from "@/components/date-range-picker"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import {
@@ -122,28 +123,7 @@ export function TransactionFilters({
           )
         })}
       </div>
-      <div className="grid w-full grid-cols-2 gap-2 text-sm text-muted-foreground sm:flex sm:w-auto">
-        <label className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-1.5">
-          From
-          <Input
-            type="date"
-            value={filters.from}
-            max={filters.to || undefined}
-            onChange={(event) => set({ from: event.target.value })}
-            className="text-foreground sm:w-[8.5rem]"
-          />
-        </label>
-        <label className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-1.5">
-          To
-          <Input
-            type="date"
-            value={filters.to}
-            min={filters.from || undefined}
-            onChange={(event) => set({ to: event.target.value })}
-            className="text-foreground sm:w-[8.5rem]"
-          />
-        </label>
-      </div>
+      <DateRangePicker from={filters.from} to={filters.to} onChange={set} />
 
       {hasFilters(filters) && (
         <Button variant="ghost" onClick={() => onChange({ ...NO_FILTERS, sort: filters.sort })}>
