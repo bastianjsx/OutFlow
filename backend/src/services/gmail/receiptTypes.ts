@@ -22,7 +22,8 @@ export type SkipReason =
   | "PAYMENT_PENDING"
   | "SHIPPING_UPDATE"
   | "PROMOTION"
-  | "NO_TOTAL";
+  | "NO_TOTAL"
+  | "ALREADY_IMPORTED"; // every transaction of this statement was in an earlier one
 
 // What an extractor finds. null means "not found": an extractor must never guess.
 export type ExtractedReceipt = {

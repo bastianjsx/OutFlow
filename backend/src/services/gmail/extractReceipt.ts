@@ -352,7 +352,7 @@ function findService(lines: string[]) {
 
   const CATEGORY_WORDS: Partial<Record<Category, RegExp>> = {
   FOOD_BEVERAGE:
-    /\b(?:starbucks|mcdonald'?s?|kfc|burger|pizza|coffee|kopi|cafe|café|restaurants?|restoran|resto|warung|bakery|bakso|nasi|ayam|sushi|gofood|grabfood|shopeefood|foodpanda|ubereats|doordash|americano|latte|makan(?:an)?|meal|food|lunch|dinner)\b/i,
+    /\b(?:starbucks|mcdonald'?s?|kfc|burger|pizza|coffee|kopi|cafe|café|restaurants?|restoran|resto|warung|bakery|bakso|nasi|ayam|sushi|gofood|grabfood|shopeefood|foodpanda|ubereats|doordash|americano|latte|solaria|red ?dog|geprek|makan(?:an)?|meal|food|lunch|dinner)\b/i,
   TRANSPORTATION:
     /\b(?:uber|lyft|taxi|taksi|bluebird|gocar|goride|grabcar|grabbike|maxim|mrt|lrt|transjakarta|parking|parkir|toll|tol|pertamina|shell|bensin|fuel|trip with|your ride|your trip|perjalanan)\b/i,
   GROCERIES:
@@ -385,7 +385,7 @@ function matchCategories(text: string | null) {
 }
 
 // Looks at the merchant first, then the description, then the subject.
-function findCategory([merchant, ...texts]: (string | null)[]): Category | null {
+export function findCategory([merchant, ...texts]: (string | null)[]): Category | null {
   // In a shop name the first word counts, because a location often follows: "KFC - Shell S Parman"
   const [first] = matchCategories(merchant).sort((a, b) => a.position - b.position);
   if (first) return first.category;

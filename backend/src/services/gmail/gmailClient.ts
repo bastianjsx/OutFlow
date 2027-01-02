@@ -84,6 +84,13 @@ export async function getMessage(api: GmailApi, id: string) {
   return data;
 }
 
+export async function getAttachment(api: GmailApi, messageId: string, id: string) {
+  const { data } = await withRetry(() =>
+    api.users.messages.attachments.get({ userId: "me", messageId, id }, requestOptions()),
+  );
+  return data.data ?? "";
+}
+
 export async function revokeToken(refreshToken: string) {
   try {
     await createOAuthClient().revokeToken(refreshToken);

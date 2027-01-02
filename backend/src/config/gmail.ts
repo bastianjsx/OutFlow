@@ -10,7 +10,11 @@ const RECEIPT_SUBJECTS =
 // because banks also send many promotions and alerts.
 const BANK_EMAILS = ['(from:bca@bca.co.id subject:"Internet Transaction Journal")'];
 
-export const RECEIPT_QUERY = `(${[RECEIPT_SUBJECTS, ...BANK_EMAILS].join(" OR ")})`;
+// The GoPay e-statement, found by the name of its PDF: "GoPay Transaction History.pdf".
+// So it is also found when you forward it to yourself.
+const STATEMENTS = ["(filename:pdf filename:gopay)"];
+
+export const RECEIPT_QUERY = `(${[RECEIPT_SUBJECTS, ...BANK_EMAILS, ...STATEMENTS].join(" OR ")})`;
 
 export const gmailConfig = {
   firstSyncDays: env.GMAIL_SYNC_DAYS,

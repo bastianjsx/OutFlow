@@ -1,11 +1,13 @@
 import { randomUUID } from "node:crypto";
+import type { gmail_v1 } from "@googleapis/gmail";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { db } from "../../src/config/db.js";
-import { gmailConfig } from "../../src/config/gmail.js";
+import { gmailConfig, RECEIPT_QUERY } from "../../src/config/gmail.js";
 import { failInterruptedSyncs } from "../../src/services/gmail/syncService.js";
 import { encryptToken } from "../../src/services/gmail/tokenCrypto.js";
 import { api, createUser } from "../helpers.js";
 import { apiError, email, reply, startFakeGoogle, type FakeGoogle } from "./fakeGoogle.js";
+import { allRows, food, statementPdf, wrapped, type Row } from "./statementPdf.js";
 
 let google: FakeGoogle;
 const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -28,8 +30,8 @@ async function connectedUser() {
 }
 type Auth = Awaited<ReturnType<typeof createUser>>["auth"];
 
-async function sync(auth: Auth) {
-  const started = await api.post("/api/gmail/sync").set(auth);
+async function sync(auth: Auth, path = "/api/gmail/sync") {
+  const started = await api.post(path).set(auth);
   expect(started.status).toBe(202);
   await vi.waitFor(
     async () => {
@@ -663,4 +665,74 @@ it("the daily sync needs the secret and syncs every connected user", async () =>
     expect((await list(auth, "?status=PENDING_REVIEW")).total).toBe(1);
   }
   expect((await api.get("/api/gmail/sync-status").set(expired.auth)).body.data).toBeNull();
+});
+
+describe("GoPay statement", () => {
+  const statementEmail = (id: string, body: gmail_v1.Schema$MessagePartBody): gmail_v1.Schema$Message => {
+    const message = email({ id, subject: "Riwayat transaksi GoPay", text: "Halo Budi" });
+    const { headers, ...text } = message.payload!;
+    return {
+      ...message,
+      internalDate: String(new Date("2027-01-01T14:48:00+07:00").getTime()),
+      payload: {
+        mimeType: "multipart/mixed",
+        headers,
+        parts: [text, { mimeType: "application/pdf", filename: "GoPay Transaction History (1).pdf", body }],
+      },
+    };
+  };
+  const inline = (id: string, pages: Row[][]) =>
+    statementEmail(id, { data: statementPdf(pages).toString("base64url") });
+
+  it("downloads the PDF, imports each row once and confirms equal payments", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [statementEmail("st1", { attachmentId: "att", size: 5000 })];
+    google.intercept = async (path) =>
+      path.endsWith("/messages/st1/attachments/att") ? reply(200, { data: statementPdf(allRows).toString("base64url") }) : undefined;
+
+    expect(await sync(auth)).toMatchObject({ status: "COMPLETED", errorCode: null, foundCount: 1, importedCount: 6 });
+    expect(google.calls("/gmail/v1/users/me/messages")[0].query.get("q")).toContain(RECEIPT_QUERY);
+    const before = await list(auth);
+    expect(before.total).toBe(6);
+    expect(before.items.flatMap((item: { flags: string[] }) => item.flags)).not.toContain("POSSIBLE_DUPLICATE");
+
+    expect(await sync(auth)).toMatchObject({ foundCount: 0 });
+    // The email has no details, so reading it again must not damage the rows.
+    expect(await sync(auth, "/api/gmail/receipts/read-again")).toMatchObject({ foundCount: 0 });
+    expect((await list(auth)).items).toEqual(before.items);
+
+    const confirmed = await api.post("/api/gmail/receipts/confirm").set(auth).send({ all: true });
+    expect(confirmed.body.data).toEqual({ confirmed: 6, left: 0 });
+    const { items } = (await api.get("/api/transactions").set(auth)).body.data;
+    expect(items[0]).toMatchObject({ merchant: "Reddog", amount: 51200, date: "2026-12-31", paymentMethod: "GoPay" });
+  });
+
+  it("leaves out transactions of an earlier statement", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [inline("a", [[wrapped]])];
+    await sync(auth);
+    google.messages = [inline("c", [[wrapped]]), inline("b", [[food, wrapped]]), ...google.messages];
+    expect(await sync(auth)).toMatchObject({ foundCount: 2, importedCount: 1, skippedCount: 1 });
+    expect((await list(auth)).total).toBe(2);
+    expect((await list(auth, "?status=SKIPPED")).items[0].skipReason).toBe("ALREADY_IMPORTED");
+    expect(await sync(auth)).toMatchObject({ foundCount: 0 });
+  });
+
+  it("warns when the same purchase also had its own receipt", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [email({ id: "own", subject: "Receipt from Solaria", text: "Date: 2026-12-28\nTotal: Rp 43.500" })];
+    await sync(auth);
+    google.messages = [inline("st", [[wrapped]])];
+    await sync(auth);
+    const row = (await list(auth)).items.find((item: { statementLine: number }) => item.statementLine === 1);
+    expect(row.flags).toContain("POSSIBLE_DUPLICATE");
+  });
+
+  it("tries again later when the PDF cannot be downloaded", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [statementEmail("t", { attachmentId: "att" })];
+    google.intercept = async (path) => (path.includes("/attachments/") ? reply(503) : undefined);
+    expect(await sync(auth)).toMatchObject({ failedCount: 1, errorCode: "SOME_MESSAGES_NOT_READ" });
+    expect((await list(auth)).total).toBe(0);
+  });
 });

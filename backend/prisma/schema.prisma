@@ -158,6 +158,7 @@ model ImportedReceipt {
   userId                 String
   gmailAddress           String
   gmailMessageId         String
+  statementLine          Int           @default(0) // row in an attached statement, from 1. 0: the email itself
   sender                 String
   subject                String
   receivedAt             DateTime
@@ -188,6 +189,6 @@ model ImportedReceipt {
   duplicateReceipt     ImportedReceipt?  @relation("DuplicateReceipt", fields: [duplicateReceiptId], references: [id], onDelete: SetNull)
   duplicates           ImportedReceipt[] @relation("DuplicateReceipt")
 
-  @@unique([userId, gmailAddress, gmailMessageId])
+  @@unique([userId, gmailAddress, gmailMessageId, statementLine])
   @@index([userId, status, receivedAt])
 }

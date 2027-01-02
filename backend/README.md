@@ -204,7 +204,7 @@ No email is imported twice, whatever its status.
 | `DATE_FROM_EMAIL` | No date found, so this is the day the email arrived |
 | `MERCHANT_FROM_SENDER` | No merchant found, so this is the sender |
 | `UNCERTAIN_CATEGORY` | Saved as `OTHER` |
-| `DETAILS_IN_ATTACHMENT` | The amount is probably in a PDF or image, which is not read |
+| `DETAILS_IN_ATTACHMENT` | The amount is probably in a PDF or image, which is not read. Only the GoPay e-statement is |
 | `POSSIBLE_DUPLICATE` | See `duplicateReceiptId` and `duplicateTransactionId`. You decide |
 
 **Sync `errorCode`**
@@ -222,9 +222,11 @@ No email is imported twice, whatever its status.
 
 In a sync, `foundCount` counts new emails only and `skippedCount` counts emails that are not purchases.
 
-**Privacy:** the backend saves the sender, subject and extracted fields, but never the email body. The Gmail token is encrypted. Attachments, links and remote images are never opened.
+**Privacy:** the backend saves the sender, subject and extracted fields, but never the email body. The Gmail token is encrypted. Links and remote images are never opened. The only attachments it opens are PDFs with "GoPay" in their name, and it does not save the file.
 
 **Bank emails:** BCA's "Internet Transaction Journal" is included. When the bank calls it a transfer, the category is `TRANSFER`, also to another person. A virtual account of an e-wallet is `TOP_UP`. QRIS payments, and virtual accounts of a shop that the rules know, are normal purchases. Add other banks to `BANK_EMAILS` in `src/config/gmail.ts`.
+
+**GoPay e-statement:** a PDF with "GoPay" in its name, such as `GoPay Transaction History.pdf`, gives one receipt for each row (`statementLine`). The text before the first comma is the merchant and the rest is the description. Money in is `INCOME`, a top-up is `TOP_UP`. A transaction that was in an earlier statement is left out, by its GoPay ID; when nothing is left, the email is `SKIPPED` with `ALREADY_IMPORTED`. **Read again** does not change these receipts. The code is in `src/services/gmail/gopayStatement.ts`.
 
 **Remembered categories:** when you correct the category of a receipt, or of a transaction that came from one, later emails from the same shop get your category (`CategoryChoice`). The shop name must be the same, except for capitals and punctuation. A choice only replaces the category that the rules found that time, so correcting a Grab ride does not change Grab food. Choosing the found category again removes the choice.
 

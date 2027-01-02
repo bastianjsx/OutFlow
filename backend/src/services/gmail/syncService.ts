@@ -6,11 +6,12 @@ import { gmailConfig, RECEIPT_QUERY } from "../../config/gmail.js";
 import { Prisma, type Category, type GmailConnection, type GmailSync } from "../../generated/prisma/client.js";
 import { AppError } from "../../middleware/errorHandler.js";
 import { findChoice } from "./categoryChoices.js";
-import { decodeMessage } from "./decodeMessage.js";
+import { decodeMessage, type DecodedEmail } from "./decodeMessage.js";
 import { findDuplicate } from "./duplicates.js";
 import { ruleExtractor } from "./extractReceipt.js";
-import { createGmailApi, getMessage, GmailError, listMessageIds, type GmailApi } from "./gmailClient.js";
-import type { ReceiptExtractor } from "./receiptTypes.js";
+import { findStatementPdfs, readGopayStatement } from "./gopayStatement.js";
+import { createGmailApi, getAttachment, getMessage, GmailError, listMessageIds, type GmailApi } from "./gmailClient.js";
+import type { ExtractedReceipt, ReceiptExtractor } from "./receiptTypes.js";
 import { decryptToken } from "./tokenCrypto.js";
 import { hideCardNumbers, validateReceipt } from "./validateReceipt.js";
 
@@ -217,7 +218,8 @@ async function findStartOfReadAgain(sync: GmailSync) {
 
 async function findWaiting(userId: string, gmailAddress: string) {
   const receipts = await db.importedReceipt.findMany({
-    where: { userId, gmailAddress, status: "PENDING_REVIEW" },
+    // The email of a statement does not have the details of its rows.
+    where: { userId, gmailAddress, status: "PENDING_REVIEW", statementLine: 0 },
     // Reading again renews createdAt.
     select: { id: true, gmailMessageId: true, createdAt: true, updatedAt: true },
     orderBy: [{ createdAt: "asc" }, { id: "asc" }],
@@ -242,6 +244,7 @@ async function findConfirmedToCheck(userId: string, gmailAddress: string) {
       userId,
       gmailAddress,
       status: "CONFIRMED",
+      statementLine: 0,
       transactionId: { not: null },
       OR: [
         { category: "OTHER", flags: { has: "UNCERTAIN_CATEGORY" } },
@@ -258,7 +261,8 @@ async function findConfirmedToCheck(userId: string, gmailAddress: string) {
   return receipts.filter((receipt) => receipt.transaction?.category === receipt.category);
 }
 
-type ReadResult = Exclude<Counter, "foundCount"> | "TEMPORARY_FAILURE";
+// A statement gives many receipts, so it returns how many.
+type ReadResult = Exclude<Counter, "foundCount"> | "TEMPORARY_FAILURE" | { imported: number };
 
 // Reads emails one by one, below Google's limit. Returns true when some must be tried again later.
 function createReader(sync: GmailSync, connection: GmailConnection) {
@@ -274,7 +278,8 @@ function createReader(sync: GmailSync, connection: GmailConnection) {
         await count(sync, "failedCount");
       } else {
         failuresInARow = 0;
-        await count(sync, result);
+        if (typeof result === "object") await count(sync, "importedCount", result.imported);
+        else await count(sync, result);
       }
     }
     return hasUnreadMessages;
@@ -315,7 +320,13 @@ async function importMessage(
   if (typeof message === "string") return message;
 
   const key = { userId, gmailAddress, gmailMessageId: id };
+  const pdfs = await fetchStatementPdfs(gmail, message);
+  if (typeof pdfs === "string") return pdfs;
+
   try {
+    const rows = (await Promise.all(pdfs.map(readGopayStatement))).flatMap((found) => found ?? []);
+    if (rows.length > 0) return await importStatement(message, key, rows);
+
     const receipt = await readReceipt(message, { userId });
     await db.importedReceipt.create({ data: { ...key, ...receipt } });
     return receipt.status === "SKIPPED" ? "skippedCount" : "importedCount";
@@ -327,6 +338,46 @@ async function importMessage(
     });
     return "failedCount";
   }
+}
+
+type MessageKey = { userId: string; gmailAddress: string; gmailMessageId: string };
+
+async function importStatement(
+  message: gmail_v1.Schema$Message,
+  key: MessageKey,
+  rows: ExtractedReceipt[],
+): Promise<ReadResult> {
+  const { userId } = key;
+  const email = decodeMessage(message);
+  const receipts = [];
+  for (const [index, row] of rows.entries()) {
+    const receipt = await toReceipt(row, email, { userId, statementLine: index + 1 });
+    if (!(await isInEarlierStatement(userId, receipt))) {
+      receipts.push({ ...key, ...receipt, statementLine: index + 1 });
+    }
+  }
+  if (receipts.length === 0) {
+    // Save the email itself, so the next sync does not read it again.
+    const { sender, subject, receivedAt } = await toReceipt(rows[0], email, { userId, statementLine: 1 });
+    await db.importedReceipt.create({
+      data: { ...key, sender, subject, receivedAt, status: "SKIPPED", skipReason: "ALREADY_IMPORTED" },
+    });
+    return "skippedCount";
+  }
+  // All rows or none: an email with one saved row counts as read.
+  await db.importedReceipt.createMany({ data: receipts });
+  return { imported: receipts.length };
+}
+
+// You can ask for the same period twice. The ID of GoPay shows that it is the same transaction,
+// so it stays out, also when you rejected it.
+async function isInEarlierStatement(
+  userId: string,
+  { transactionRef, amount, date }: { transactionRef: string | null; amount: Prisma.Decimal | null; date: Date },
+) {
+  if (!transactionRef) return false;
+  const where = { userId, transactionRef, amount, date, statementLine: { gt: 0 } };
+  return (await db.importedReceipt.count({ where })) > 0;
 }
 
 async function updateFromMessage(
@@ -397,12 +448,30 @@ async function fetchMessage(gmail: GmailApi, id: string) {
   }
 }
 
-async function readReceipt(
-  message: gmail_v1.Schema$Message,
-  owner: { userId: string; id?: string; ignoreIds?: string[] },
-) {
+// Opens only PDFs with "GoPay" in their name. Other attachments are never downloaded.
+async function fetchStatementPdfs(gmail: GmailApi, message: gmail_v1.Schema$Message) {
+  const pdfs: Buffer[] = [];
+  for (const { body } of findStatementPdfs(message.payload)) {
+    try {
+      const data = body?.data ?? (await getAttachment(gmail, message.id ?? "", body?.attachmentId ?? ""));
+      pdfs.push(Buffer.from(data, "base64url"));
+    } catch (error) {
+      if (!(error instanceof GmailError) || error.code === "NEEDS_RECONNECT") throw error;
+      return error.code === "NOT_FOUND" ? "failedCount" : "TEMPORARY_FAILURE";
+    }
+  }
+  return pdfs;
+}
+
+type Owner = { userId: string; id?: string; ignoreIds?: string[]; statementLine?: number };
+
+async function readReceipt(message: gmail_v1.Schema$Message, owner: Owner) {
   const email = decodeMessage(message);
-  const { items, date, amount, ...draft } = validateReceipt(await extractor.extract(email), email);
+  return toReceipt(await extractor.extract(email), email, owner);
+}
+
+async function toReceipt(extracted: ExtractedReceipt, email: DecodedEmail, owner: Owner) {
+  const { items, date, amount, ...draft } = validateReceipt(extracted, email);
   const found = { foundMerchant: draft.merchant, foundCategory: draft.category };
   const choice = await findChoice(db, { userId: owner.userId, ...found });
   const receipt = {
