@@ -24,7 +24,8 @@ export type SkipReason =
   | "PROMOTION"
   | "NO_TOTAL"
   | "ALREADY_IMPORTED" // every expense of this statement was in an earlier one
-  | "NO_EXPENSES"; // a statement with only money in
+  | "NO_EXPENSES" // a statement with only money in
+  | "NOT_AN_EXPENSE"; // a top-up or cashback that an older version imported from a statement
 
 // What an extractor finds. null means "not found": an extractor must never guess.
 export type ExtractedReceipt = {

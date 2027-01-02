@@ -138,7 +138,7 @@ Every endpoint except the two sign-ins and the Gmail callback needs the header `
 | PATCH | `/api/transactions/:id` | Update; send only the fields to change |
 | DELETE | `/api/transactions/:id` | Delete |
 | POST | `/api/transactions/:id/restore` | Undo deleting, also the link to its receipt. Possible for a day; after that the data is really gone |
-| GET | `/api/summary` | Get all dashboard numbers |
+| GET | `/api/summary` | Get all dashboard numbers. Optional: `month`, such as `2026-11` |
 | GET | `/api/gmail/connect` | Get the Google page address as `{ "url": "..." }` |
 | GET | `/api/gmail/callback` | Google sends the browser here. Do not call it yourself |
 | GET | `/api/gmail/status` | `NOT_CONNECTED`, `CONNECTED` or `NEEDS_RECONNECT`, with email and last sync |
@@ -171,7 +171,7 @@ Any other field, including `source`, returns 400.
 
 **List response**: `{ items, days, page, pageSize, total, totals }`. `days` is the spending for each day on this page, as `{ date, spending }`; it is empty when sorted by amount. `totals` has `spending`, `income` and `largestSpending` for all matching transactions, not only this page.
 
-**Summary**: `thisMonth` and `lastMonth` are your spending. `lastMonthSoFar` is last month up to the same day as today. `INCOME`, `TOP_UP`, `TRANSFER`, `STEAM` and transactions with `isExcluded` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 11 spending categories for this month, and `byCategoryLastMonth` is the same for last month. `byPaymentMethod` is a list of `{ paymentMethod, total }` for this month, largest first; `null` means not filled in. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
+**Summary**: with `month`, that month takes the place of this month in every number except `recent`, and the month before it takes the place of last month. `firstMonth` is the month of your oldest transaction, or `null`. `thisMonth` and `lastMonth` are your spending. `lastMonthSoFar` is last month up to the same day as today. `INCOME`, `TOP_UP`, `TRANSFER`, `STEAM` and transactions with `isExcluded` are not included; `incomeThisMonth` is your income. `byCategory` is a list of `{ category, total }` with the 11 spending categories for this month, and `byCategoryLastMonth` is the same for last month. `byPaymentMethod` is a list of `{ paymentMethod, total }` for this month, largest first; `null` means not filled in. `monthly` is a list of `{ month, total }`, oldest first. `recent` holds the 5 newest transactions by date.
 
 **Responses**: success is `{ "data": ... }`. An error is `{ "error": { "message": "...", "details": [] } }`. For bad input, `details` lists each `field` and `message`.
 
@@ -226,7 +226,7 @@ In a sync, `foundCount` counts new emails only and `skippedCount` counts emails 
 
 **Bank emails:** BCA's "Internet Transaction Journal" is included. When the bank calls it a transfer, the category is `TRANSFER`, also to another person. A virtual account of an e-wallet is `TOP_UP`. QRIS payments, and virtual accounts of a shop that the rules know, are normal purchases. Add other banks to `BANK_EMAILS` in `src/config/gmail.ts`.
 
-**GoPay e-statement:** a PDF with "GoPay" in its name, such as `GoPay Transaction History.pdf`, gives one receipt for each expense (`statementLine`). The text before the first comma is the merchant and the rest is the description. Top-ups and other money in are ignored; a statement with nothing else is `SKIPPED` with `NO_EXPENSES`. A transaction that was in an earlier statement is left out, by its GoPay ID; when nothing is left, the email is `SKIPPED` with `ALREADY_IMPORTED`. **Read again** does not change these receipts. The code is in `src/services/gmail/gopayStatement.ts`.
+**GoPay e-statement:** a PDF with "GoPay" in its name, such as `GoPay Transaction History.pdf`, gives one receipt for each expense (`statementLine`). The text before the first comma is the merchant and the rest is the description. Top-ups, cashbacks and other money in are ignored; a statement with nothing else is `SKIPPED` with `NO_EXPENSES`. A transaction that was in an earlier statement is left out, by its GoPay ID; when nothing is left, the email is `SKIPPED` with `ALREADY_IMPORTED`. **Read again** does not change these receipts. The code is in `src/services/gmail/gopayStatement.ts`.
 
 **Remembered categories:** when you correct the category of a receipt, or of a transaction that came from one, later emails from the same shop get your category (`CategoryChoice`). The shop name must be the same, except for capitals and punctuation. A choice only replaces the category that the rules found that time, so correcting a Grab ride does not change Grab food. Choosing the found category again removes the choice.
 

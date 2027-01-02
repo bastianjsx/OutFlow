@@ -98,7 +98,7 @@ export const api = {
   signInToDemo: () => request<{ token: string; user: User }>("POST", "/api/auth/demo"),
   getMe: () => request<User>("GET", "/api/auth/me"),
 
-  getSummary: () => request<Summary>("GET", "/api/summary"),
+  getSummary: (month?: string) => request<Summary>("GET", "/api/summary", { query: { month } }),
 
   listTransactions: (query: TransactionQuery) =>
     request<TransactionPage>("GET", "/api/transactions", { query }),

@@ -73,6 +73,7 @@ export type TransactionPage = Page<Transaction> & {
 
 export type CategoryTotal = { category: SpendingCategory; total: number }
 
+// "This month" is the month you ask for. Without one it is the current month.
 export type Summary = {
   thisMonth: number
   lastMonth: number
@@ -82,6 +83,7 @@ export type Summary = {
   byCategoryLastMonth: CategoryTotal[]
   byPaymentMethod: { paymentMethod: string | null; total: number }[] // this month, largest first
   monthly: { month: string; total: number }[] // oldest first, "2026-12"
+  firstMonth: string | null // of the oldest transaction
   recent: Transaction[]
 }
 

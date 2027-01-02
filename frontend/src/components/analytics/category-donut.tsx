@@ -14,7 +14,7 @@ import {
 } from "@/components/ui/chart"
 import { CATEGORIES } from "@/lib/categories"
 import { transactionsLink } from "@/lib/filters"
-import { formatMoney } from "@/lib/format"
+import { formatMoney, formatMonthName } from "@/lib/format"
 import type { Category, Summary } from "@/lib/types"
 
 // Only our own fixed category codes go in here, never text from an email.
@@ -23,7 +23,8 @@ const chartConfig: ChartConfig = CATEGORIES
 export function CategoryDonut({ summary }: { summary: Summary }) {
   const router = useRouter()
   const { byCategory, thisMonth, monthly } = summary
-  const toLink = (category: Category) => transactionsLink(monthly[monthly.length - 1].month, { category })
+  const { month } = monthly[monthly.length - 1]
+  const toLink = (category: Category) => transactionsLink(month, { category })
   const slices = byCategory
     .filter((item) => item.total > 0)
     .map((item) => ({ ...item, fill: CATEGORIES[item.category].color }))
@@ -32,13 +33,13 @@ export function CategoryDonut({ summary }: { summary: Summary }) {
     <Card className="min-w-0">
       <CardHeader>
         <CardTitle className="font-semibold">Spending by category</CardTitle>
-        <CardDescription>This month. Click a category to see its transactions.</CardDescription>
+        <CardDescription>{formatMonthName(month)}. Click a category to see its transactions.</CardDescription>
       </CardHeader>
       <CardContent>
         {slices.length === 0 ? (
           <EmptyState
             variant="chart"
-            title="No spending this month"
+            title="No spending in this month"
             description="Add a transaction or confirm a receipt to see your categories."
           />
         ) : (

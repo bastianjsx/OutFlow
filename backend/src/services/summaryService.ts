@@ -7,14 +7,18 @@ const MONTHS_SHOWN = 6;
 const SPENDING_CATEGORIES = Object.values(Category).filter((item) => !NOT_SPENDING.includes(item));
 
 // "now" can be passed in, so tests can check any month.
-export async function getSummary(userId: string, now = new Date()) {
-  const { year, month, day } = todayInJakarta(now);
+// "chosenMonth" is for example "2026-11". Without it you get the month of "now".
+export async function getSummary(userId: string, now = new Date(), chosenMonth?: string) {
+  const today = todayInJakarta(now);
+  const [year, month] = chosenMonth ? chosenMonth.split("-").map(Number) : [today.year, today.month];
+  // Another month is complete, so compare it with the whole month before it.
+  const day = year === today.year && month === today.month ? today.day : 31;
 
   // First day of a month. Date.UTC handles year changes: month 0 becomes December last year.
   const firstDay = (monthNumber: number) => new Date(Date.UTC(year, monthNumber - 1, 1));
   const monthKey = (date: Date) => date.toISOString().slice(0, 7); // "2026-12"
 
-  const [dailyTotals, recent] = await Promise.all([
+  const [dailyTotals, recent, oldest] = await Promise.all([
     // The database adds up amounts per day, category and payment source. We combine them below.
     db.transaction.groupBy({
       by: ["date", "category", "paymentMethod"],
@@ -30,6 +34,7 @@ export async function getSummary(userId: string, now = new Date()) {
       orderBy: [{ date: "desc" }, { createdAt: "desc" }],
       take: 5,
     }),
+    db.transaction.findFirst({ where: { userId }, orderBy: { date: "asc" }, select: { date: true } }),
   ]);
 
   const total = (rows: typeof dailyTotals) =>
@@ -57,7 +62,7 @@ export async function getSummary(userId: string, now = new Date()) {
     perPaymentMethod.set(key, item);
   }
 
-  // Oldest month first, this month last.
+  // Oldest month first, the chosen month last.
   const monthly = Array.from({ length: MONTHS_SHOWN }, (_, index) => {
     const key = monthKey(firstDay(month - MONTHS_SHOWN + 1 + index));
     return { month: key, total: total(spending.filter((row) => monthKey(row.date) === key)) };
@@ -75,6 +80,7 @@ export async function getSummary(userId: string, now = new Date()) {
     byCategoryLastMonth: perCategory(lastMonthRows),
     byPaymentMethod: [...perPaymentMethod.values()].sort((a, b) => b.total - a.total),
     monthly,
+    firstMonth: oldest && monthKey(oldest.date),
     recent: recent.map(toTransactionResponse),
   };
 }

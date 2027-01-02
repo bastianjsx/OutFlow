@@ -78,6 +78,19 @@ export function formatShortMonth(month: string) {
   return formatDay(`${month}-01`, { month: "short" })
 }
 
+// "This month", "Last month" or "Nov 2026".
+export function formatMonthName(month: string) {
+  const [year, number] = today().split("-").map(Number)
+  if (month === toMonth(year, number)) return "This month"
+  if (month === toMonth(year, number - 1)) return "Last month"
+  return formatMonth(month)
+}
+
+// Month 0 is December of the year before.
+export function toMonth(year: number, number: number) {
+  return new Date(Date.UTC(year, number - 1, 1)).toISOString().slice(0, 7)
+}
+
 // A moment in time, shown in the time zone of this device.
 export function formatDateTime(value: string) {
   return new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(

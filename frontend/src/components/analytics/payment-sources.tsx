@@ -2,7 +2,7 @@ import Link from "next/link"
 import { EmptyState } from "@/components/empty-state"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
 import { transactionsLink } from "@/lib/filters"
-import { formatMoney } from "@/lib/format"
+import { formatMoney, formatMonthName } from "@/lib/format"
 import type { Summary } from "@/lib/types"
 
 const MAX_ROWS = 8
@@ -21,14 +21,14 @@ export function PaymentSources({ summary }: { summary: Summary }) {
       <CardHeader>
         <CardTitle className="font-semibold">Spending by payment source</CardTitle>
         <CardDescription>
-          This month. Top-ups and transfers are not included. Click a source to see its transactions.
+          {formatMonthName(month)}. Top-ups and transfers are not included. Click a source to see its transactions.
         </CardDescription>
       </CardHeader>
       <CardContent>
         {byPaymentMethod.length === 0 ? (
           <EmptyState
             variant="chart"
-            title="No spending this month"
+            title="No spending in this month"
             description="Add a transaction or confirm a receipt to see how you paid."
           />
         ) : (

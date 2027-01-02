@@ -1,3 +1,4 @@
+import { Suspense } from "react"
 import type { Metadata } from "next"
 import { AnalyticsPageClient } from "@/components/analytics/analytics-page-client"
 
@@ -7,7 +8,9 @@ export default function Page() {
   return (
     <>
       <h1 className="sr-only">Analytics</h1>
-      <AnalyticsPageClient />
+      <Suspense>
+        <AnalyticsPageClient />
+      </Suspense>
     </>
   )
 }

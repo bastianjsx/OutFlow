@@ -22,7 +22,7 @@ export function findStatementPdfs(part: Part | undefined): Part[] {
 type Piece = { text: string; x: number; y: number; width: number; size: number };
 type Line = { y: number; size: number; pieces: Piece[] };
 
-// Returns only the expenses: top-ups and other money in are left out.
+// Returns only the expenses: top-ups, cashbacks and other money in are left out.
 // Returns null when this PDF is not a GoPay statement.
 export async function readGopayStatement(pdf: Buffer): Promise<ExtractedReceipt[] | null> {
   const document = await getDocumentProxy(new Uint8Array(pdf));
@@ -46,7 +46,7 @@ export async function readGopayStatement(pdf: Buffer): Promise<ExtractedReceipt[
     }
     if (!columns) return null;
     if (rows.length === 0) throw new Error("GoPay statement has no readable rows");
-    return rows.filter((row) => !isMoneyIn(row[4])).map(toExtracted);
+    return rows.filter((row) => !isMoneyIn(row)).map(toExtracted);
   } finally {
     await document.loadingTask.destroy();
   }
@@ -124,8 +124,13 @@ function findColumn(piece: Piece, columns: number[]) {
 
 const readAmount = (amount: string) => findMoney(amount.replace(/^[-+−–]\s*/, ""))[0];
 
-// An amount that we cannot read stays, so you can check it.
-const isMoneyIn = (amount: string) => !/^[-−–]/.test(amount) && readAmount(amount) !== undefined;
+// Only an expense has a minus. An amount without any number stays, so you can check it.
+function isMoneyIn([, name, , , amount]: string[]) {
+  const hasMinus = /^[-−–]/.test(amount);
+  // A cashback can be in coins instead of rupiah. A shop can have the word in its name too.
+  if (/\bcash ?back\b/i.test(name)) return !hasMinus || !readAmount(amount);
+  return !hasMinus && /\d/.test(amount);
+}
 
 function toExtracted([date, name, id, method, amount]: string[]): ExtractedReceipt {
   const money = readAmount(amount);

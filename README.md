@@ -87,7 +87,7 @@ The ports are for running it on your own computer. The browser only talks to the
 - **Dashboard** - Spending this month compared with last month, income, the top category, and a chart of the last 6 months
 - **Transactions** - Add, edit, delete, search, filter and sort, grouped by day. Amounts are in rupiah
 - **Payment sources** - See and filter by how you paid, such as BCA, OVO or GoPay
-- **Analytics** - Spending per category, compared with last month, and per payment source
+- **Analytics** - Spending per category, compared with the month before, and per payment source, for any month
 - **Export** - Save your transactions as an Excel or CSV file
 
 ### Smart Features

@@ -10,15 +10,15 @@ import {
   type ChartConfig,
 } from "@/components/ui/chart"
 import { CATEGORIES } from "@/lib/categories"
-import { formatMoney, formatShortRupiah } from "@/lib/format"
+import { formatMoney, formatMonthName, formatShortRupiah } from "@/lib/format"
 import type { Summary } from "@/lib/types"
 
-const chartConfig = {
-  lastMonth: { label: "Last month", color: "var(--color-muted-foreground)" },
-  thisMonth: { label: "This month", color: "var(--color-primary)" },
-} satisfies ChartConfig
-
 export function MonthComparison({ summary }: { summary: Summary }) {
+  const [before, chosen] = summary.monthly.slice(-2).map((item) => formatMonthName(item.month))
+  const chartConfig = {
+    lastMonth: { label: before, color: "var(--color-muted-foreground)" },
+    thisMonth: { label: chosen, color: "var(--color-primary)" },
+  } satisfies ChartConfig
   const lastMonth = new Map(summary.byCategoryLastMonth.map((item) => [item.category, item.total]))
   // Categories without spending in both months are left out.
   const rows = summary.byCategory
@@ -32,10 +32,10 @@ export function MonthComparison({ summary }: { summary: Summary }) {
   return (
     <Card className="min-w-0">
       <CardHeader>
-        <CardTitle className="font-semibold">This month and last month</CardTitle>
+        <CardTitle className="font-semibold">Compared with the month before</CardTitle>
         <CardDescription className="flex flex-wrap gap-x-4 gap-y-1">
-          <LegendItem color="bg-primary" label="This month" total={summary.thisMonth} />
-          <LegendItem color="bg-muted-foreground/40" label="Last month" total={summary.lastMonth} />
+          <LegendItem color="bg-primary" label={chosen} total={summary.thisMonth} />
+          <LegendItem color="bg-muted-foreground/40" label={before} total={summary.lastMonth} />
         </CardDescription>
       </CardHeader>
       <CardContent className="min-w-0">
@@ -43,7 +43,7 @@ export function MonthComparison({ summary }: { summary: Summary }) {
           <EmptyState
             variant="chart"
             title="Nothing to compare yet"
-            description="This chart needs spending in this month or last month."
+            description="This chart needs spending in one of the two months."
           />
         ) : (
           <>
@@ -88,7 +88,7 @@ export function MonthComparison({ summary }: { summary: Summary }) {
                       formatter={(value, name) => (
                         <span className="flex flex-1 justify-between gap-3">
                           <span className="text-muted-foreground">
-                            {name === "thisMonth" ? "This month" : "Last month"}
+                            {name === "thisMonth" ? chosen : before}
                           </span>
                           <span className="font-medium tabular-nums">
                             {formatMoney(Number(value))}
@@ -119,8 +119,8 @@ export function MonthComparison({ summary }: { summary: Summary }) {
               <thead>
                 <tr>
                   <th scope="col">Category</th>
-                  <th scope="col">This month</th>
-                  <th scope="col">Last month</th>
+                  <th scope="col">{chosen}</th>
+                  <th scope="col">{before}</th>
                 </tr>
               </thead>
               <tbody>

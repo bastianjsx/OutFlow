@@ -54,6 +54,27 @@ it("compares with the same days of last month", async () => {
   expect((await getSummary(user.id, noon("2026-12-31"))).lastMonthSoFar).toBe(4321);
 });
 
+it("shows another month, compared with the whole month before it", async () => {
+  const { user, auth } = await createUser();
+  await add(user.id, "2026-10-31", 10);
+  await add(user.id, "2026-11-30", 200, "TRAVEL");
+  await add(user.id, "2026-12-15", 3000);
+
+  const summary = await getSummary(user.id, noon("2026-12-15"), "2026-11");
+  expect(summary).toMatchObject({ thisMonth: 200, lastMonth: 10, lastMonthSoFar: 10, firstMonth: "2026-10" });
+  expect(summary.monthly.map((item) => item.month)).toEqual([
+    "2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11",
+  ]);
+  expect(summary.byCategory).toContainEqual({ category: "TRAVEL", total: 200 });
+  expect(summary.byPaymentMethod).toEqual([{ paymentMethod: null, total: 200 }]);
+
+  const res = await api.get("/api/summary?month=2026-10").set(auth);
+  expect(res.body.data.thisMonth).toBe(10);
+  for (const query of ["month=2026-13", "month=nov", "month=", "year=2026"]) {
+    expect((await api.get(`/api/summary?${query}`).set(auth)).status).toBe(400);
+  }
+});
+
 it("leaves out transactions the user does not want to count", async () => {
   const { user } = await createUser();
   await add(user.id, "2026-12-01", 100, "SHOPPING");
@@ -124,6 +145,6 @@ it("the endpoint returns zeros for a new user", async () => {
   const { auth } = await createUser();
   const res = await api.get("/api/summary").set(auth);
   expect(res.status).toBe(200);
-  expect(res.body.data).toMatchObject({ thisMonth: 0, lastMonth: 0, recent: [] });
+  expect(res.body.data).toMatchObject({ thisMonth: 0, lastMonth: 0, recent: [], firstMonth: null });
   expect(res.body.data.monthly).toHaveLength(6);
 });

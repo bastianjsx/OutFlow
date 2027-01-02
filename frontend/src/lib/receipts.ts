@@ -87,6 +87,7 @@ const SKIP_REASONS: Record<string, string> = {
   PROMOTION: "This is an advertisement.",
   ALREADY_IMPORTED: "Everything in this statement was already imported.",
   NO_EXPENSES: "This statement has no expenses.",
+  NOT_AN_EXPENSE: "This is a top-up or cashback, not an expense.",
   NO_TOTAL: "We found no total in this email.",
 }
 
