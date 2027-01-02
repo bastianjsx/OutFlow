@@ -726,6 +726,22 @@ describe("GoPay statement", () => {
     expect(await sync(auth)).toMatchObject({ foundCount: 0 });
   });
 
+  it("remembers a corrected category for the next statement, also for another branch", async () => {
+    const { auth } = await connectedUser();
+    const bowl = (place: string, id: string): Row => ({ ...food, name: [`Sec Bowl, ${place}`], id: [id] });
+    google.messages = [inline("s1", [[bowl("Kemanggisan", "0720261226005359toA")]])];
+    await sync(auth);
+    const [first] = (await list(auth)).items;
+    expect(first).toMatchObject({ merchant: "Sec Bowl", category: "OTHER" });
+    await api.patch(`/api/gmail/receipts/${first.id}`).set(auth).send({ category: "FOOD_BEVERAGE" });
+
+    google.messages = [inline("s2", [[bowl("Palmerah", "0720270105005359toB")]])];
+    await sync(auth);
+    const next = (await list(auth)).items.find((item: { id: string }) => item.id !== first.id);
+    expect(next).toMatchObject({ merchant: "Sec Bowl", category: "FOOD_BEVERAGE" });
+    expect(next.flags).not.toContain("UNCERTAIN_CATEGORY");
+  });
+
   it("warns when the same purchase also had its own receipt", async () => {
     const { auth } = await connectedUser();
     google.messages = [email({ id: "own", subject: "Receipt from Solaria", text: "Date: 2026-12-28\nTotal: Rp 43.500" })];
