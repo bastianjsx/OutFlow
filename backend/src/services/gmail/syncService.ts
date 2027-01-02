@@ -324,8 +324,8 @@ async function importMessage(
   if (typeof pdfs === "string") return pdfs;
 
   try {
-    const rows = (await Promise.all(pdfs.map(readGopayStatement))).flatMap((found) => found ?? []);
-    if (rows.length > 0) return await importStatement(message, key, rows);
+    const statements = (await Promise.all(pdfs.map(readGopayStatement))).filter((rows) => rows !== null);
+    if (statements.length > 0) return await importStatement(message, key, statements.flat());
 
     const receipt = await readReceipt(message, { userId });
     await db.importedReceipt.create({ data: { ...key, ...receipt } });
@@ -358,9 +358,10 @@ async function importStatement(
   }
   if (receipts.length === 0) {
     // Save the email itself, so the next sync does not read it again.
-    const { sender, subject, receivedAt } = await toReceipt(rows[0], email, { userId, statementLine: 1 });
+    const { sender, subject, receivedAt } = await readReceipt(message, { userId });
+    const skipReason = rows.length > 0 ? "ALREADY_IMPORTED" : "NO_EXPENSES";
     await db.importedReceipt.create({
-      data: { ...key, sender, subject, receivedAt, status: "SKIPPED", skipReason: "ALREADY_IMPORTED" },
+      data: { ...key, sender, subject, receivedAt, status: "SKIPPED", skipReason },
     });
     return "skippedCount";
   }

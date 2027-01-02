@@ -22,6 +22,7 @@ export function findStatementPdfs(part: Part | undefined): Part[] {
 type Piece = { text: string; x: number; y: number; width: number; size: number };
 type Line = { y: number; size: number; pieces: Piece[] };
 
+// Returns only the expenses: top-ups and other money in are left out.
 // Returns null when this PDF is not a GoPay statement.
 export async function readGopayStatement(pdf: Buffer): Promise<ExtractedReceipt[] | null> {
   const document = await getDocumentProxy(new Uint8Array(pdf));
@@ -36,7 +37,7 @@ export async function readGopayStatement(pdf: Buffer): Promise<ExtractedReceipt[
     );
 
     let columns: number[] | null = null;
-    const rows: ExtractedReceipt[] = [];
+    const rows: string[][] = [];
     for (const lines of pages) {
       const header = lines.findIndex((line) => findColumns(line));
       // A page without its own header has the same columns as the page before.
@@ -45,7 +46,7 @@ export async function readGopayStatement(pdf: Buffer): Promise<ExtractedReceipt[
     }
     if (!columns) return null;
     if (rows.length === 0) throw new Error("GoPay statement has no readable rows");
-    return rows;
+    return rows.filter((row) => !isMoneyIn(row[4])).map(toExtracted);
   } finally {
     await document.loadingTask.destroy();
   }
@@ -88,7 +89,8 @@ function findColumns(line: Line): number[] | null {
   return starts.length === 5 ? starts : null;
 }
 
-function readRows(lines: Line[], columns: number[]): ExtractedReceipt[] {
+// Returns the text of the five cells of each row.
+function readRows(lines: Line[], columns: number[]): string[][] {
   const rows: string[][][] = []; // row, column, lines of text
   let previous: Line | null = null;
   for (const line of lines) {
@@ -107,7 +109,10 @@ function readRows(lines: Line[], columns: number[]): ExtractedReceipt[] {
     }
     previous = line;
   }
-  return rows.map(toExtracted);
+  return rows.map((cells) =>
+    // A long ID is cut in two, so it gets no space.
+    cells.map((cell, index) => cell.filter(Boolean).join(index === 2 ? "" : " ")),
+  );
 }
 
 function findColumn(piece: Piece, columns: number[]) {
@@ -117,12 +122,13 @@ function findColumn(piece: Piece, columns: number[]) {
   return Math.max(index, 0);
 }
 
-function toExtracted(cells: string[][]): ExtractedReceipt {
-  const [date, name, id, method, amount] = cells.map((cell, index) =>
-    cell.filter(Boolean).join(index === 2 ? "" : " "), // a long ID is cut in two
-  );
-  const isSpending = /^[-−–]/.test(amount);
-  const money = findMoney(amount.replace(/^[-+−–]\s*/, ""))[0];
+const readAmount = (amount: string) => findMoney(amount.replace(/^[-+−–]\s*/, ""))[0];
+
+// An amount that we cannot read stays, so you can check it.
+const isMoneyIn = (amount: string) => !/^[-−–]/.test(amount) && readAmount(amount) !== undefined;
+
+function toExtracted([date, name, id, method, amount]: string[]): ExtractedReceipt {
+  const money = readAmount(amount);
   // "Solaria, Plaza Slipi Jaya 2": without the place, all branches are the same shop.
   const [merchant, ...place] = name.split(",");
   const ref = id.replace(/\s/g, "");
@@ -133,18 +139,11 @@ function toExtracted(cells: string[][]): ExtractedReceipt {
     amount: money?.amount ?? null,
     currency: money?.currency ?? null,
     date: findDates(date, true)[0]?.readings[0] ?? null,
-    category: findStatementCategory(name, merchant, isSpending || !money),
+    category: /^(?:transfer|kirim|tarik tunai)\b/i.test(name) ? "TRANSFER" : findCategory([merchant]),
     transactionRef: /^[\w-]{8,}$/.test(ref) ? ref : null,
     paymentMethod: method || "GoPay",
     items: null,
     flags: [],
     skipReason: null,
   };
-}
-
-function findStatementCategory(name: string, merchant: string, isSpending: boolean) {
-  if (/\bgopay\b.*\btop[ -]?up\b|\btop[ -]?up\b.*\bgopay\b/i.test(name)) return "TOP_UP";
-  if (!isSpending) return "INCOME";
-  if (/^(?:transfer|kirim|tarik tunai)\b/i.test(name)) return "TRANSFER";
-  return findCategory([merchant]);
 }

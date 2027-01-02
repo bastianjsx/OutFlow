@@ -86,6 +86,7 @@ const SKIP_REASONS: Record<string, string> = {
   SHIPPING_UPDATE: "This is a shipping update.",
   PROMOTION: "This is an advertisement.",
   ALREADY_IMPORTED: "Everything in this statement was already imported.",
+  NO_EXPENSES: "This statement has no expenses.",
   NO_TOTAL: "We found no total in this email.",
 }
 

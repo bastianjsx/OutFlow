@@ -4,7 +4,7 @@ export type Row = { date: string; time?: string; name: string[]; id: string[]; a
 export const food: Row = { date: "31/12/2026", name: ["Reddog, Jl. Contoh Raya"], id: ["13202612311205154TAbc", "D1efgID"], amount: "-Rp51.200" };
 export const wrapped: Row = { date: "28/12/2026", name: ["Solaria, Urban Hub Contoh Stand", "Alone"], id: ["1220261228014940Mabcd", "pQrStUID"], amount: "-Rp43.500" };
 const parking = (date: string, id: string): Row => ({ date, name: ["Jati Mulya"], id: [id, "FabC5hID"], amount: "-Rp2.000" });
-const topUp: Row = { date: "25/12/2026", name: ["GoPay top up"], id: ["1120261225113023JAbc", "6OBo9QID"], amount: "Rp200.000" };
+export const topUp: Row = { date: "25/12/2026", name: ["GoPay top up"], id: ["1120261225113023JAbc", "6OBo9QID"], amount: "Rp200.000" };
 const received: Row = { date: "24/12/2026", name: ["Transfer dari Budi"], id: ["1120261224113023JAbc", "7OBo9QID"], amount: "Rp10.000.000" };
 export const allRows = [
   [food, wrapped, parking("26/12/2026", "0620261226032630UA")],

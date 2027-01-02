@@ -7,7 +7,7 @@ import { failInterruptedSyncs } from "../../src/services/gmail/syncService.js";
 import { encryptToken } from "../../src/services/gmail/tokenCrypto.js";
 import { api, createUser } from "../helpers.js";
 import { apiError, email, reply, startFakeGoogle, type FakeGoogle } from "./fakeGoogle.js";
-import { allRows, food, statementPdf, wrapped, type Row } from "./statementPdf.js";
+import { allRows, food, statementPdf, topUp, wrapped, type Row } from "./statementPdf.js";
 
 let google: FakeGoogle;
 const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -690,10 +690,10 @@ describe("GoPay statement", () => {
     google.intercept = async (path) =>
       path.endsWith("/messages/st1/attachments/att") ? reply(200, { data: statementPdf(allRows).toString("base64url") }) : undefined;
 
-    expect(await sync(auth)).toMatchObject({ status: "COMPLETED", errorCode: null, foundCount: 1, importedCount: 6 });
+    expect(await sync(auth)).toMatchObject({ status: "COMPLETED", errorCode: null, foundCount: 1, importedCount: 4 });
     expect(google.calls("/gmail/v1/users/me/messages")[0].query.get("q")).toContain(RECEIPT_QUERY);
     const before = await list(auth);
-    expect(before.total).toBe(6);
+    expect(before.total).toBe(4);
     expect(before.items.flatMap((item: { flags: string[] }) => item.flags)).not.toContain("POSSIBLE_DUPLICATE");
 
     expect(await sync(auth)).toMatchObject({ foundCount: 0 });
@@ -702,7 +702,7 @@ describe("GoPay statement", () => {
     expect((await list(auth)).items).toEqual(before.items);
 
     const confirmed = await api.post("/api/gmail/receipts/confirm").set(auth).send({ all: true });
-    expect(confirmed.body.data).toEqual({ confirmed: 6, left: 0 });
+    expect(confirmed.body.data).toEqual({ confirmed: 4, left: 0 });
     const { items } = (await api.get("/api/transactions").set(auth)).body.data;
     expect(items[0]).toMatchObject({ merchant: "Reddog", amount: 51200, date: "2026-12-31", paymentMethod: "GoPay" });
   });
@@ -715,6 +715,14 @@ describe("GoPay statement", () => {
     expect(await sync(auth)).toMatchObject({ foundCount: 2, importedCount: 1, skippedCount: 1 });
     expect((await list(auth)).total).toBe(2);
     expect((await list(auth, "?status=SKIPPED")).items[0].skipReason).toBe("ALREADY_IMPORTED");
+    expect(await sync(auth)).toMatchObject({ foundCount: 0 });
+  });
+
+  it("skips a statement with only top-ups, and reads it once", async () => {
+    const { auth } = await connectedUser();
+    google.messages = [inline("top", [[topUp]])];
+    expect(await sync(auth)).toMatchObject({ importedCount: 0, skippedCount: 1 });
+    expect((await list(auth, "?status=SKIPPED")).items[0].skipReason).toBe("NO_EXPENSES");
     expect(await sync(auth)).toMatchObject({ foundCount: 0 });
   });
 
